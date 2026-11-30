@@ -317,14 +317,28 @@ function(find_git_head_logs_file RESULT)
 		)
 
 		if(GIT_RESULT EQUAL 0)
-			set(GIT_LOGS_DIR "${GIT_ROOT}/.git/logs")
-			set(GIT_HEAD_LOGS_FILE "${GIT_LOGS_DIR}/HEAD")
-			# If the .git/logs/HEAD does not exist, create it
-			if(NOT EXISTS "${GIT_HEAD_LOGS_FILE}")
-				file(MAKE_DIRECTORY "${GIT_LOGS_DIR}")
-				file(TOUCH "${GIT_HEAD_LOGS_FILE}")
+			# Resolve the reflog through git itself: .git is a file, not a
+			# directory, when the source tree is a git worktree.
+			execute_process(
+				COMMAND "${GIT_EXECUTABLE}" "rev-parse" "--git-path"
+					"logs/HEAD"
+				WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+				OUTPUT_VARIABLE GIT_HEAD_LOGS_FILE
+				RESULT_VARIABLE GIT_HEAD_RESULT
+				OUTPUT_STRIP_TRAILING_WHITESPACE
+				ERROR_QUIET
+			)
+
+			if(GIT_HEAD_RESULT EQUAL 0)
+				# If the logs/HEAD does not exist, create it
+				if(NOT EXISTS "${GIT_HEAD_LOGS_FILE}")
+					get_filename_component(
+						GIT_LOGS_DIR "${GIT_HEAD_LOGS_FILE}" DIRECTORY)
+					file(MAKE_DIRECTORY "${GIT_LOGS_DIR}")
+					file(TOUCH "${GIT_HEAD_LOGS_FILE}")
+				endif()
+				set(${RESULT} "${GIT_HEAD_LOGS_FILE}" PARENT_SCOPE)
 			endif()
-			set(${RESULT} "${GIT_HEAD_LOGS_FILE}" PARENT_SCOPE)
 		endif()
 	endif()
 endfunction()
