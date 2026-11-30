@@ -213,6 +213,10 @@ BlockAssembler::CreateNewBlock(const CScript &scriptPubKeyIn) {
     pblock->hashExtendedMetadata = SerializeHash(pblock->vMetadata);
 
     nLockTimeCutoff = pindexPrev->GetMedianTimePast();
+    // ContextualCheckTransaction reads the median time past for gated rules
+    // such as the split marker (ADR 004, rule 1); leave it uninitialized and
+    // those rules see garbage.
+    nMedianTimePast = pindexPrev->GetMedianTimePast();
 
     int nPackagesSelected = 0;
     int nDescendantsUpdated = 0;
