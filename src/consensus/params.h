@@ -73,6 +73,9 @@ struct Params {
     /** Unit time used for MTP activation of 2027-06-21T14:10:00.000Z protocol
      * upgrade */
     int firstChroniclesActivationTime;
+    /** Unit time used for MTP activation of the split marker rules (ADR 004,
+     * rule 1) */
+    int splitMarkerActivationTime;
 
     /**
      * Don't warn about unknown BIP 9 activations below this height.

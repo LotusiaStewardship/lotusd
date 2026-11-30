@@ -123,3 +123,10 @@ bool IsSecondKingsEnabled(const Consensus::Params &params,
            gArgs.GetArg("-secondkingsactivationtime",
                         params.secondKingsActivationTime);
 }
+
+bool IsSplitMarkerEnabled(const Consensus::Params &params,
+                          const int64_t nMedianTimePast) {
+    return nMedianTimePast >=
+           gArgs.GetArg("-splitmarkeractivationtime",
+                        params.splitMarkerActivationTime);
+}

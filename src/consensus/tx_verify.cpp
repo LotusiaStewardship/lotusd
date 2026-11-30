@@ -10,6 +10,7 @@
 #include <consensus/activation.h>
 #include <consensus/consensus.h>
 #include <consensus/params.h>
+#include <consensus/split_marker.h>
 #include <consensus/validation.h>
 #include <primitives/transaction.h>
 #include <script/script_flags.h>
@@ -53,6 +54,19 @@ bool ContextualCheckTransaction(const Consensus::Params &params,
     if (::GetSerializeSize(tx, PROTOCOL_VERSION) < MIN_TX_SIZE) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS,
                                 "bad-txns-undersize");
+    }
+
+    // From the split marker activation (ADR 004, rule 1), every non-coinbase
+    // transaction must end with the marker. The shape rules in
+    // CheckTransactionCommon already guarantee that a marker script present
+    // in the transaction is the last output carrying exactly -2 satoshis, so
+    // testing the last output's script is enough here. The coinbase is
+    // exempt.
+    if (!tx.IsCoinBase() && !tx.vout.empty() &&
+        IsSplitMarkerEnabled(params, nMedianTimePast) &&
+        !IsSplitMarkerScript(tx.vout.back().scriptPubKey)) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS,
+                             "bad-txns-split-marker-missing");
     }
 
     return true;

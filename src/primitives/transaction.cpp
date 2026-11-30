@@ -6,6 +6,7 @@
 #include <primitives/transaction.h>
 
 #include <consensus/merkle.h>
+#include <consensus/split_marker.h>
 #include <hash.h>
 #include <tinyformat.h>
 #include <util/strencodings.h>
@@ -95,6 +96,12 @@ CTransaction::CTransaction(CMutableTransaction &&tx)
 Amount CTransaction::GetValueOut() const {
     Amount nValueOut = Amount::zero();
     for (const auto &tx_out : vout) {
+        // The split marker (ADR 004, rule 1) carries -2 satoshis, which is
+        // outside MoneyRange: it is excluded from the value sum, so skip it
+        // before the range check instead of throwing on it.
+        if (IsSplitMarkerOutput(tx_out)) {
+            continue;
+        }
         if (!MoneyRange(tx_out.nValue) ||
             !MoneyRange(nValueOut + tx_out.nValue)) {
             throw std::runtime_error(std::string(__func__) +
