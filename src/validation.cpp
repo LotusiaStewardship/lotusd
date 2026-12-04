@@ -16,6 +16,7 @@
 #include <checkqueue.h>
 #include <config.h>
 #include <consensus/activation.h>
+#include <consensus/chain_anchor.h>
 #include <consensus/merkle.h>
 #include <consensus/split_marker.h>
 #include <consensus/tx_check.h>
@@ -323,6 +324,43 @@ uint32_t GetChainForkId() {
         return CHAIN_FORK_ID;
     }
     return 0;
+}
+
+void SeedChainAnchor(const Consensus::Params &params) {
+    AssertLockHeld(::cs_main);
+    const CBlockIndex *tip = ::ChainActive().Tip();
+
+    // The anchor rules are active at the tip's median time past, the same
+    // instant the SCRIPT_ENABLE_CHAIN_ANCHOR script flag is derived from for
+    // the next block. Signing surfaces read this runtime state (verification
+    // derives it per block from the script flags instead, so it never decides
+    // block validation).
+    SetChainAnchorRuleActive(IsSplitMarkerEnabled(
+        params, tip ? tip->GetMedianTimePast() : 0));
+
+    // The anchor is this chain's own block at the anchor height, read from
+    // the block index (never a compiled constant, so verbatim adoption on
+    // another chain commits that chain's block). Testnet and regtest anchor
+    // the genesis block because their params.chainAnchorHeight is 0. Until
+    // the block is observed the anchor stays unset and every gated signature
+    // hash fails; it is never fallen back to a zero hash.
+    if (!GetChainAnchorBlockHash().IsNull()) {
+        return;
+    }
+    const int height = params.chainAnchorHeight;
+    const CBlockIndex *anchor =
+        (tip && tip->nHeight >= height) ? ::ChainActive()[height] : nullptr;
+    if (anchor != nullptr) {
+        SetChainAnchorBlockHash(anchor->GetBlockHash());
+        LogPrintf("Chain anchor (ADR 004, rule 2) seeded at height %d: %s\n",
+                  height, anchor->GetBlockHash().ToString());
+    }
+}
+
+uint256 GetChainAnchor() {
+    LOCK(::cs_main);
+    SeedChainAnchor(Params().GetConsensus());
+    return GetChainAnchorBlockHash();
 }
 
 // Used to avoid mempool polluting consensus critical paths if CCoinsViewMempool
@@ -1645,6 +1683,16 @@ static uint32_t GetNextBlockScriptFlags(const Consensus::Params &params,
     // fork.
     if (IsReplayProtectionEnabled(params, pindex)) {
         flags |= SCRIPT_ENABLE_REPLAY_PROTECTION;
+    }
+
+    // The chain-anchor rules (ADR 004, rules 2 and 3: append the chain's
+    // anchor block hash to every signature preimage and refuse
+    // SIGHASH_NONE / SIGHASH_SINGLE) ride the split-marker activation, which
+    // is the 2nd Kings instant on mainnet and a later instant on testnet
+    // (whose 2nd Kings gate has already passed). They must not ride
+    // SCRIPT_ENABLE_REPLAY_PROTECTION, which is already active on testnet.
+    if (IsSplitMarkerEnabled(params, pindex->GetMedianTimePast())) {
+        flags |= SCRIPT_ENABLE_CHAIN_ANCHOR;
     }
 
     // Taproot and SIGHASH_LOTUS are disabled until Second Samuel activation
@@ -3051,6 +3099,10 @@ bool CChainState::ActivateBestChain(const Config &config,
             // state now, then it's better to know immediately rather than
             // randomly have it cause a problem in a race.
             CheckBlockIndex(params.GetConsensus());
+
+            // Keep the chain anchor and its rule state in step with the tip
+            // (ADR 004, rules 2 and 3). Idempotent and cheap.
+            SeedChainAnchor(params.GetConsensus());
 
             if (!blocks_connected) {
                 return true;
@@ -4867,6 +4919,12 @@ bool CChainState::LoadChainTip(const CChainParams &chainparams) {
         tip->GetBlockHash().ToString(), m_chain.Height(),
         FormatISO8601DateTime(tip->GetBlockTime()),
         GuessVerificationProgress(chainparams.TxData(), tip));
+
+    // Seed the chain anchor from the loaded tip before anything can verify or
+    // sign against it (ADR 004, rule 2). On testnet and regtest this is the
+    // genesis block; on mainnet it lands once the index covers height
+    // 1,428,771.
+    SeedChainAnchor(chainparams.GetConsensus());
     return true;
 }
 
