@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 
+#include <script/sighashtype.h>
 #include <uint256.h>
 
 /**
@@ -39,6 +40,42 @@ uint256 GetChainAnchorBlockHash();
 
 /** Whether the anchor rules are active at the last observed chain tip. */
 bool IsChainAnchorRuleActive();
+
+/**
+ * The refusal every signing surface must report for a disallowed signature
+ * hash type while the chain-anchor rules are active (ADR 004, rule 3). One
+ * shared string so wallet, RPC and lotus-tx errors name the same rule.
+ */
+constexpr const char CHAIN_ANCHOR_SIGHASH_REFUSAL[] =
+    "SIGHASH_NONE and SIGHASH_SINGLE are refused by the chain anchor rule "
+    "(ADR 004): signatures must use SIGHASH_ALL while the split marker rules "
+    "are active";
+
+/**
+ * The refusal signing surfaces must report when a signature is requested
+ * under the chain-anchor rules (ADR 004, rule 2) before the anchor block has
+ * been observed: the signature must fail rather than commit a zero anchor.
+ */
+constexpr const char CHAIN_ANCHOR_UNOBSERVED_REFUSAL[] =
+    "The chain anchor rule (ADR 004) is active, but this chain's anchor "
+    "block has not been observed yet, so no gated signature exists; refusing "
+    "to sign";
+
+/**
+ * Whether a signature with this sighash type must be refused right now under
+ * the chain-anchor rules (ADR 004, rule 3): SIGHASH_NONE and SIGHASH_SINGLE
+ * are refused, with or without ANYONECANPAY, while the rules are active.
+ * Signing surfaces call this beside the sighash dispatch so the refusal
+ * carries a clear error instead of a failed signature.
+ */
+inline bool ChainAnchorRuleRefusesSigHash(SigHashType sigHashType) {
+    if (!IsChainAnchorRuleActive()) {
+        return false;
+    }
+    const BaseSigHashType baseType = sigHashType.getBaseType();
+    return baseType == BaseSigHashType::NONE ||
+           baseType == BaseSigHashType::SINGLE;
+}
 
 /** Store the anchor block hash (cs_main held; called from validation). */
 void SetChainAnchorBlockHash(const uint256 &anchor);
