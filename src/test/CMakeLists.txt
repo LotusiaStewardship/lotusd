@@ -136,6 +136,7 @@ add_boost_unit_tests_to_suite(bitcoin test_lotus
 		blockstatus_tests.cpp
 		bloom_tests.cpp
 		bswap_tests.cpp
+		chain_anchor_tests.cpp
 		cashaddr_tests.cpp
 		cashaddrenc_tests.cpp
 		xaddress_tests.cpp
