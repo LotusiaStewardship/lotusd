@@ -280,6 +280,56 @@ BOOST_AUTO_TEST_CASE(missing_anchor_fails_gated_signature_hash) {
         "78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c");
 }
 
+// The signing-surface refusal helper (DEV-456): the same gate and base
+// types the sighash dispatch refuses, reported as a boolean so wallet, RPC
+// and lotus-tx errors name the rule instead of failing a signature.
+BOOST_AUTO_TEST_CASE(signing_surface_refusal_helper_matches_dispatch) {
+    // Gate off: nothing is refused at the surface level, matching the
+    // ungated sighash dispatch.
+    AnchorScope scope(uint256S(MAINNET_ANCHOR_HEX), false);
+    for (bool acp : {false, true}) {
+        const SigHashType acp_flag =
+            acp ? SigHashType().withAnyoneCanPay() : SigHashType();
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::NONE)));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::SINGLE)));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withForkId()));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withLotus()));
+    }
+
+    // Gate on: NONE and SINGLE refused, with or without ANYONECANPAY and
+    // for every algorithm; ALL untouched.
+    SetChainAnchorRuleActive(true);
+    for (bool acp : {false, true}) {
+        const SigHashType acp_flag =
+            acp ? SigHashType().withAnyoneCanPay() : SigHashType();
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::NONE)));
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::SINGLE)));
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::NONE).withForkId()));
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::SINGLE).withLotus()));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withForkId()));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withLotus()));
+    }
+
+    // The shared error strings name the rule and the unobserved-anchor
+    // refusal.
+    BOOST_CHECK(std::string(CHAIN_ANCHOR_SIGHASH_REFUSAL)
+                    .find("chain anchor rule") != std::string::npos);
+    BOOST_CHECK(std::string(CHAIN_ANCHOR_SIGHASH_REFUSAL)
+                    .find("SIGHASH_ALL") != std::string::npos);
+    BOOST_CHECK(std::string(CHAIN_ANCHOR_UNOBSERVED_REFUSAL)
+                    .find("has not been observed") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(none_and_single_are_refused_after_the_gate) {
     // ADR 004, rule 3: NONE and SINGLE still verify after the marker is
     // deleted, so from the gate they are refused at the sighash dispatch,
