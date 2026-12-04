@@ -178,6 +178,7 @@ namespace {
             return std::nullopt;
         }
         uint32_t getChainForkId() override { return ::GetChainForkId(); }
+        uint256 getChainAnchor() override { return ::GetChainAnchor(); }
         std::optional<int> getBlockHeight(const BlockHash &hash) override {
             LOCK(::cs_main);
             CBlockIndex *block = LookupBlockIndex(hash);
