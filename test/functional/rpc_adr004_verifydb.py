@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The Lotusia Stewardship
+# Distributed under the MIT software license, see the accompanying
+# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+"""Test the UTXO-set invariants of the split marker across disconnect and
+reconnect (ADR 004, rule 1).
+
+The marker is never a coin: AddCoin skips it, and the disconnect path mirrors
+that skip because the coin was never added (see CCoinsViewCache::AddCoin and
+DisconnectBlock in src/coins.cpp and src/validation.cpp). If either half of
+that pair ever drifted, a disconnect/reconnect cycle would either report an
+unclean disconnect or leave the UTXO set poisoned with a -2 satoshi entry.
+
+This pins the pair end to end: blocks carrying marker transactions are
+disconnected (invalidateblock) and reconnected (reconsiderblock), the UTXO
+set totals must be identical before and after, verifychain at level 4 (which
+reconnects blocks) must pass, and the debug log must carry no disconnect
+errors.
+"""
+
+import os
+from decimal import Decimal
+
+from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import assert_equal
+
+# The gate for this test, crossed explicitly with setmocktime below. The
+# replay-protection gate is kept far away so this test exercises the marker
+# rules alone, like split_marker.py does.
+ACTIVATION_TIME = 2000000000
+REPLAY_PROTECTION_OFF_TIME = ACTIVATION_TIME + 1000000000
+
+FEE = 1000
+
+# Every debug-log line here would mean the AddCoin-skip / undo-mirror pair
+# drifted: an unclean disconnect is exactly what the mirror prevents.
+DISCONNECT_FAILURE_STRINGS = [
+    "coin was never added",
+    "DisconnectBlock(): failure reading undo data",
+    "DisconnectBlock(): block and undo data inconsistent",
+    "DisconnectBlock(): transaction and undo data inconsistent",
+    "DisconnectTip(): DisconnectBlock",
+    "RollbackBlock(): DisconnectBlock failed",
+]
+
+
+class Adr004VerifyDbTest(BitcoinTestFramework):
+
+    def set_test_params(self):
+        self.num_nodes = 1
+        self.setup_clean_chain = True
+        self.extra_args = [[
+            "-whitelist=noban@127.0.0.1",
+            "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
+            "-replayprotectionactivationtime={}".format(
+                REPLAY_PROTECTION_OFF_TIME),
+        ]]
+
+    def skip_test_if_missing_module(self):
+        self.skip_if_no_wallet()
+
+    def mined_block_with_marker_tx(self, node, amount):
+        """Send a wallet transaction (post-gate it carries the marker) and
+        mine one block containing it. Returns (block_hash, txid)."""
+        txid = node.sendtoaddress(node.getnewaddress(), amount)
+        block_hash = node.generatetoaddress(1, node.getnewaddress())[0]
+        block = node.getblock(block_hash)
+        assert txid in block["tx"], \
+            "marker transaction {} not mined into {}".format(txid, block_hash)
+        return block_hash, txid
+
+    def run_test(self):
+        node = self.nodes[0]
+        addr = node.getnewaddress()
+
+        # Mature coinbases to spend.
+        node.generatetoaddress(110, addr)
+        assert node.getblockchaininfo()["mediantime"] < ACTIVATION_TIME
+
+        self.log.info("Cross the gate")
+        node.setmocktime(ACTIVATION_TIME)
+        node.generatetoaddress(12, addr)
+        assert node.getblockchaininfo()["mediantime"] >= ACTIVATION_TIME
+
+        self.log.info("Mine two blocks containing marker transactions")
+        block1, txid1 = self.mined_block_with_marker_tx(node, 3)
+        block2, txid2 = self.mined_block_with_marker_tx(node, 2)
+        for txid, block_hash in ((txid1, block1), (txid2, block2)):
+            decoded = node.getrawtransaction(txid, True, block_hash)
+            marker_out = decoded["vout"][-1]
+            assert_equal(Decimal(str(marker_out["value"])) * 1000000, -2)
+            # The marker is never a coin: no UTXO exists at its outpoint.
+            assert node.gettxout(txid, len(decoded["vout"]) - 1) is None
+
+        utxo_set_before = node.gettxoutsetinfo()
+
+        self.log.info("Disconnect and reconnect the marker blocks")
+        # invalidateblock rewinds to block1's parent, disconnecting both
+        # marker blocks through DisconnectBlock/ApplyBlockUndo; the marker
+        # outputs were never coins, so the undo must mirror the skip.
+        node.invalidateblock(block1)
+        assert node.getbestblockhash() == node.getblockhash(
+            node.getblock(block1)["height"] - 1)
+        utxo_set_during = node.gettxoutsetinfo()
+        assert utxo_set_during["bestblock"] != utxo_set_before["bestblock"]
+
+        node.reconsiderblock(block1)
+        assert node.getbestblockhash() == utxo_set_before["bestblock"]
+
+        utxo_set_after = node.gettxoutsetinfo()
+        for field in ("total_amount", "transactions", "txouts", "bogosize",
+                      "disk_size", "height", "bestblock", "hash_serialized"):
+            # Exact equality: any AddCoin-skip / undo-mirror drift would move
+            # at least one of these across the disconnect/reconnect cycle.
+            assert utxo_set_after[field] == utxo_set_before[field], \
+                "UTXO set {} drifted: {} != {}".format(
+                    field, utxo_set_after[field], utxo_set_before[field])
+
+        self.log.info("verifychain at level 4 (reconnects every block)")
+        assert node.verifychain(checklevel=4, nblocks=0)
+
+        self.log.info("The debug log carries no disconnect errors")
+        debug_log = os.path.join(node.datadir, node.chain, 'debug.log')
+        with open(debug_log, encoding='utf-8') as dl:
+            log_text = dl.read()
+        for failure_string in DISCONNECT_FAILURE_STRINGS:
+            assert failure_string not in log_text, \
+                "disconnect failure in debug log: {}".format(failure_string)
+
+
+if __name__ == '__main__':
+    Adr004VerifyDbTest().main()
