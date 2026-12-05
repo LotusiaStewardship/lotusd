@@ -14,7 +14,10 @@
 // use the real Lotusia mainnet anchor, the block at height 1,428,771.
 
 #include <amount.h>
+#include <chain.h>
+#include <chainparams.h>
 #include <consensus/chain_anchor.h>
+#include <consensus/params.h>
 #include <consensus/split_marker.h>
 #include <hash.h>
 #include <key.h>
@@ -25,8 +28,10 @@
 #include <script/script_exec_data.h>
 #include <script/script_flags.h>
 #include <script/sighashtype.h>
+#include <sync.h>
 #include <test/util/setup_common.h>
 #include <uint256.h>
+#include <validation.h>
 
 #include <boost/test/unit_test.hpp>
 
@@ -513,6 +518,54 @@ BOOST_AUTO_TEST_CASE(checkdatasig_is_unaffected) {
     BOOST_CHECK_MESSAGE(gated, "CHECKDATASIG gated serror="
                                    << ScriptErrorString(serror2)
                                    << " plain=" << plain);
+}
+
+// The seeding behavior needs a real chain: the anchor is this chain's own
+// block at the anchor height, read from the block index at the tip.
+BOOST_FIXTURE_TEST_CASE(seed_chain_anchor_write_once, TestChain100Setup) {
+    LOCK(cs_main);
+    const uint256 genesis = ::ChainActive()[0]->GetBlockHash();
+    const int64_t tip_mtp = ::ChainActive().Tip()->GetMedianTimePast();
+
+    // The fixture's own block connections already seeded the anchor (the
+    // regtest anchor height is 0), so start from the unseeded state to
+    // exercise the deferred paths.
+    SetChainAnchorBlockHash(uint256());
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+
+    Consensus::Params params = Params().GetConsensus();
+
+    // The rule is active at the tip's median time past: with the gate above
+    // it the seed leaves the rule inactive, and with the tip below the
+    // anchor height (regtest anchors height 0; anything above the tip is
+    // out of reach) the anchor stays unset.
+    params.splitMarkerActivationTime = tip_mtp + 1000;
+    params.chainAnchorHeight = 9999;
+    SeedChainAnchor(params);
+    BOOST_CHECK(!IsChainAnchorRuleActive());
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+
+    // Flipping the gate below the tip's median time past flips the rule.
+    params.splitMarkerActivationTime = tip_mtp - 1000;
+    SeedChainAnchor(params);
+    BOOST_CHECK(IsChainAnchorRuleActive());
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+
+    // With the anchor height covered, the first seeding call wins: the
+    // anchor is the chain's genesis block, and a second call does not move
+    // it.
+    params.chainAnchorHeight = 0;
+    SeedChainAnchor(params);
+    BOOST_CHECK(GetChainAnchorBlockHash() == genesis);
+    SeedChainAnchor(params);
+    BOOST_CHECK(GetChainAnchorBlockHash() == genesis);
+
+    // Leave the process-global anchor state as it was found, so the other
+    // suites are order-independent.
+    SetChainAnchorBlockHash(uint256());
+    SetChainAnchorRuleActive(false);
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+    BOOST_CHECK(!IsChainAnchorRuleActive());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
