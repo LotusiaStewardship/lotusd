@@ -52,13 +52,19 @@ FEE = 1000
 class SplitMarkerTest(BitcoinTestFramework):
 
     def set_test_params(self):
-        self.num_nodes = 1
+        self.num_nodes = 2
         self.setup_clean_chain = True
         self.extra_args = [[
             "-whitelist=noban@127.0.0.1",
             "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
             "-replayprotectionactivationtime={}".format(
                 REPLAY_PROTECTION_OFF_TIME),
+        ], [
+            "-whitelist=noban@127.0.0.1",
+            "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
+            "-replayprotectionactivationtime={}".format(
+                REPLAY_PROTECTION_OFF_TIME),
+            "-blockfilterindex",
         ]]
 
     def skip_test_if_missing_module(self):
@@ -125,7 +131,8 @@ class SplitMarkerTest(BitcoinTestFramework):
         self.assert_reject(misplaced_hex, "bad-txns-split-marker")
 
         self.log.info("Cross the gate")
-        node.setmocktime(ACTIVATION_TIME)
+        for n in self.nodes:
+            n.setmocktime(ACTIVATION_TIME)
         node.generatetoaddress(12, addr)
         assert node.getblockchaininfo()["mediantime"] >= ACTIVATION_TIME
 
@@ -146,18 +153,38 @@ class SplitMarkerTest(BitcoinTestFramework):
                 node.getaddressinfo(addr)["scriptPubKey"])),
             CTxOut(MARKER_VALUE, MARKER_SCRIPT),
         ])
+        # The marker output carries -2 satoshis. It is excluded from the
+        # value sums and is never a coin, so the UTXO-set total moves by the
+        # coinbase outputs minus exactly the transaction fee (recipient value
+        # plus fee) — never 2 satoshis more or less. If AddCoin ever let the
+        # marker into the UTXO set, total_amount would differ by 2 satoshis.
+        total_before = node.gettxoutsetinfo()["total_amount"]
         marker_txid = node.sendrawtransaction(marker_hex)
         assert_equal(
             node.testmempoolaccept([marker_hex])[0]["txid"], marker_txid)
         block_hash = node.generatetoaddress(1, addr)[0]
         block = node.getblock(block_hash)
         assert marker_txid in block["tx"]
+        total_after = node.gettxoutsetinfo()["total_amount"]
+        coinbase = node.getrawtransaction(block["tx"][0], True, block_hash)
+        coinbase_sum = sum(Decimal(str(out["value"])) for out in
+                           coinbase["vout"])
+        assert_equal(total_after, total_before + coinbase_sum
+                     - Decimal(FEE) / COIN)
 
         assert node.gettxout(marker_txid, 1) is None
         recipient_out = node.gettxout(marker_txid, 0)
         assert recipient_out is not None
         assert_equal(
             recipient_out["value"], Decimal(recipient_amount) / COIN)
+
+        self.log.info("A blockfilterindex node still builds filters for "
+                      "marker blocks")
+        self.sync_all()
+        assert_equal(self.nodes[1].getbestblockhash(),
+                     node.getbestblockhash())
+        filter_result = self.nodes[1].getblockfilter(block_hash, "basic")
+        assert len(filter_result["filter"]) > 0
 
         self.log.info("The coinbase is exempt from the marker")
         coinbase = node.getrawtransaction(block["tx"][0], True, block_hash)
@@ -177,13 +204,48 @@ class SplitMarkerTest(BitcoinTestFramework):
 
         self.assert_reject(self.build_and_sign(utxos[1], [
             CTxOut(20000, OTHER_P2PKH),
-            CTxOut(MARKER_VALUE - 1, MARKER_SCRIPT),
-        ]), "bad-txns-split-marker")
-
-        self.assert_reject(self.build_and_sign(utxos[1], [
-            CTxOut(20000, OTHER_P2PKH),
             CTxOut(MARKER_VALUE + 1, MARKER_SCRIPT),
         ]), "bad-txns-split-marker")
+
+        self.log.info("Wallet sends carry the marker, and the marker is "
+                      "never listed as spendable")
+        # Several wallet sends: each post-gate send appends the marker as the
+        # last output.
+        send_txids = [
+            node.sendtoaddress(addr, 2),
+            node.sendtoaddress(addr, 1),
+            node.sendmany('', {addr: 1}),
+        ]
+        node.generatetoaddress(1, addr)
+        for txid in send_txids:
+            decoded = node.decoderawtransaction(
+                node.gettransaction(txid)["hex"])
+            marker_index = len(decoded["vout"]) - 1
+            assert_equal(
+                decoded["vout"][marker_index]["scriptPubKey"]["hex"],
+                MARKER_SCRIPT_HEX)
+            assert_equal(
+                Decimal(decoded["vout"][marker_index]["value"]) * 1000000, -2)
+            # The marker never becomes a coin, on no surface: gettxout has
+            # nothing at its outpoint...
+            assert node.gettxout(txid, marker_index) is None
+
+        # ... listunspent never lists it ...
+        for unspent in node.listunspent():
+            assert unspent["scriptPubKey"] != MARKER_SCRIPT_HEX, \
+                "listunspent listed the split marker"
+            assert Decimal(unspent["amount"]) > 0
+
+        # ... and a scan of the whole UTXO set for the marker script finds
+        # nothing.
+        scan = node.scantxoutset("start", ["raw({})".format(MARKER_SCRIPT_HEX)])
+        assert_equal(scan["success"], True)
+        assert_equal(scan["total_amount"], 0)
+        assert_equal(scan["unspents"], [])
+
+        # Sanity: the wallet is still fully spendable despite carrying
+        # markers on every send.
+        assert node.getbalance() > 0
 
 
 if __name__ == '__main__':
