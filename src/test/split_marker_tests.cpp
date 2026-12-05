@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chain.h>
 #include <coins.h>
 #include <consensus/activation.h>
 #include <consensus/params.h>
@@ -10,10 +11,14 @@
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
 #include <policy/policy.h>
+#include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
 #include <test/util/setup_common.h>
+#include <undo.h>
+#include <uint256.h>
 #include <util/strencodings.h>
+#include <util/system.h>
 
 #include <boost/test/unit_test.hpp>
 
@@ -262,6 +267,114 @@ BOOST_AUTO_TEST_CASE(coinbase_is_exempt_from_marker_presence) {
     TxValidationState state;
     BOOST_CHECK(ContextualCheckTransaction(params, coinbase, state, 101, 0,
                                            SPLIT_MARKER_GATE));
+}
+
+BOOST_AUTO_TEST_CASE(undo_mirror_skip) {
+    // A marker-bearing block disconnects cleanly: ApplyBlockUndo mirrors
+    // the AddCoin skip (the marker output was never a coin, so the revert
+    // must not try to spend it), and the restored coin set is identical to
+    // the pre-block set.
+    DummyCoinsView dummy;
+    CCoinsViewCache view(&dummy);
+
+    const int HEIGHT = 100;
+
+    // The pre-block coin A, spent by tx1.
+    const CTxOut coin_a_out(1000 * SATOSHI, OTHER_P2PKH);
+    const COutPoint coin_a_outpoint(
+        TxId(uint256S("aaaabbbbccccdddd000011112222333344445555666677778888"
+                      "9999aaaabbbb")),
+        0);
+
+    CMutableTransaction cb_mtx = BuildCoinbaseTx({coin_a_out});
+    CTransaction coinbase{cb_mtx};
+
+    // tx1 spends A and creates B; tx2 spends B, creates C and the marker.
+    CMutableTransaction mtx1 = BuildTx({CTxOut(900 * SATOSHI, OTHER_P2PKH)});
+    mtx1.vin[0].prevout = coin_a_outpoint;
+    CTransaction tx1{mtx1};
+    const COutPoint b_outpoint(tx1.GetId(), 0);
+
+    CMutableTransaction mtx2 =
+        BuildTx({CTxOut(890 * SATOSHI, OTHER_P2PKH), MarkerOutput()});
+    mtx2.vin[0].prevout = b_outpoint;
+    CTransaction tx2{mtx2};
+    const COutPoint c_outpoint(tx2.GetId(), 0);
+    const COutPoint marker_outpoint(tx2.GetId(), 1);
+
+    CBlock block;
+    block.vtx = {MakeTransactionRef(coinbase), MakeTransactionRef(tx1),
+                 MakeTransactionRef(tx2)};
+
+    CBlockIndex pindex;
+    pindex.nHeight = HEIGHT;
+
+    // The view as ConnectBlock left it: A spent (removed), B created and
+    // spent within the block (removed), the coinbase output and C present,
+    // and the marker never added.
+    view.AddCoin(c_outpoint, Coin(block.vtx[2]->vout[0], HEIGHT, false),
+                 true);
+    view.AddCoin(COutPoint(coinbase.GetId(), 0),
+                 Coin(coin_a_out, HEIGHT, true), true);
+
+    CBlockUndo undo;
+    CTxUndo undo1;
+    undo1.vprevout.push_back(Coin(coin_a_out, HEIGHT - 1, false));
+    CTxUndo undo2;
+    // B was created by tx1 inside this block, so its pre-tx2 coin carries
+    // the block height.
+    undo2.vprevout.push_back(
+        Coin(block.vtx[1]->vout[0], HEIGHT, false));
+    undo.vtxundo.push_back(undo1);
+    undo.vtxundo.push_back(undo2);
+
+    const DisconnectResult res = ApplyBlockUndo(undo, block, &pindex, view);
+    BOOST_CHECK_EQUAL(res, DisconnectResult::OK);
+
+    // The coin set is identical to the pre-block set: A restored with its
+    // pre-block metadata; the coinbase output and every created output
+    // removed; the marker output skipped (it was never a coin).
+    Coin coin;
+    BOOST_CHECK(view.GetCoin(coin_a_outpoint, coin));
+    BOOST_CHECK_EQUAL(coin.GetHeight(), HEIGHT - 1);
+    BOOST_CHECK(!coin.IsCoinBase());
+    BOOST_CHECK_EQUAL(coin.GetTxOut().nValue, coin_a_out.nValue);
+    BOOST_CHECK(!view.HaveCoin(COutPoint(coinbase.GetId(), 0)));
+    BOOST_CHECK(!view.HaveCoin(b_outpoint));
+    BOOST_CHECK(!view.HaveCoin(c_outpoint));
+    BOOST_CHECK(!view.HaveCoin(marker_outpoint));
+
+    // Re-applying the undo overwrites the restored coins with identical
+    // data: the result is UNCLEAN (the overwrite detector), never FAILED,
+    // and the coin set is still identical — the marker contributes nothing
+    // on either pass.
+    const DisconnectResult res2 = ApplyBlockUndo(undo, block, &pindex, view);
+    BOOST_CHECK(res2 != DisconnectResult::FAILED);
+    BOOST_CHECK(view.GetCoin(coin_a_outpoint, coin));
+    BOOST_CHECK_EQUAL(coin.GetHeight(), HEIGHT - 1);
+    BOOST_CHECK(!view.HaveCoin(marker_outpoint));
+}
+
+BOOST_AUTO_TEST_CASE(is_split_marker_enabled_override) {
+    // The -splitmarkeractivationtime argument overrides the chain params
+    // around a fixed MTP.
+    Consensus::Params params;
+    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+
+    gArgs.ForceSetArg("-splitmarkeractivationtime",
+                      std::to_string(SPLIT_MARKER_GATE + 4000));
+    BOOST_CHECK(!IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE + 3999));
+    BOOST_CHECK(IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE + 4000));
+    // The override alone decides: an MTP the params gate would call
+    // enabled stays disabled under a later override.
+    BOOST_CHECK(!IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE + 3000));
+
+    // Restore the file's gate so every other case keeps its params-driven
+    // behavior regardless of suite order.
+    gArgs.ForceSetArg("-splitmarkeractivationtime",
+                      std::to_string(SPLIT_MARKER_GATE));
+    BOOST_CHECK(IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE));
+    BOOST_CHECK(!IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE - 1));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
