@@ -144,6 +144,7 @@ class Adr004SigningSurfacesTest(BitcoinTestFramework):
         self.postgate_fundraw_and_psbt()
         self.postgate_signing_surfaces()
         self.postgate_lotus_tx()
+        self.reorg_back_below_gate_mempool()
 
     # ------------------------------------------------------------------
     # Pre-gate: the builders append the marker without knowing the gate
@@ -228,6 +229,9 @@ class Adr004SigningSurfacesTest(BitcoinTestFramework):
         decoded_psbt = node.decodepsbt(psbt["psbt"])
         assert not any(is_marker_output(out)
                        for out in decoded_psbt["tx"]["vout"])
+        # Without the marker every output sums into range, so the fee is
+        # reported.
+        assert "fee" in decoded_psbt
         assert_equal(len(decoded_psbt["outputs"]),
                      len(decoded_psbt["tx"]["vout"]))
         processed = node.walletprocesspsbt(psbt["psbt"])
@@ -360,6 +364,29 @@ class Adr004SigningSurfacesTest(BitcoinTestFramework):
         spendable = node.getbalance()
         assert spendable > 0
 
+        self.log.info(
+            "Post-gate: sendmany with subtractfeefromamount keeps the fee "
+            "off the marker and off the other recipient")
+        dest_a = node.getnewaddress()
+        dest_b = node.getnewaddress()
+        script_a = node.getaddressinfo(dest_a)["scriptPubKey"]
+        script_b = node.getaddressinfo(dest_b)["scriptPubKey"]
+        txid = node.sendmany('', {dest_a: 2, dest_b: 1}, 1, "", [dest_a])
+        fee = Decimal(node.gettransaction(txid)["fee"])
+        assert fee < 0
+        decoded = node.decoderawtransaction(node.gettransaction(txid)["hex"])
+        self.assert_marker_last(decoded)
+        outs = {out["scriptPubKey"]["hex"]: Decimal(str(out["value"]))
+                for out in decoded["vout"]}
+        assert outs[script_a] == 2 + fee, \
+            "subtract recipient did not carry exactly the fee"
+        assert outs[script_b] == 1, \
+            "the fee leaked into the non-subtract recipient"
+        # The marker's -2 is excluded from the value sums, so it never
+        # shifted any recipient value by 2 satoshis: the exact equalities
+        # above would catch that.
+        assert txid in self.mined_txids(node, 1, dest)
+
     def postgate_fundraw_and_psbt(self):
         node = self.nodes[0]
         dest = node.getnewaddress()
@@ -380,6 +407,10 @@ class Adr004SigningSurfacesTest(BitcoinTestFramework):
         psbt = node.walletcreatefundedpsbt([], {dest: 2})
         decoded_psbt = node.decodepsbt(psbt["psbt"])
         self.assert_marker_last(decoded_psbt["tx"])
+        # The marker output carries -2 satoshis, which is outside the money
+        # range, so decodepsbt gracefully omits the fee rather than
+        # reporting a nonsense sum (or crashing).
+        assert "fee" not in decoded_psbt
         assert_equal(len(decoded_psbt["outputs"]),
                      len(decoded_psbt["tx"]["vout"]))
         # Change lands before the marker.
@@ -624,6 +655,164 @@ class Adr004SigningSurfacesTest(BitcoinTestFramework):
             unsigned,
         ] + registers + ["sign=ALL|FORKID|ANYONECANPAY"])
         assert len(anchored_acp) > 0
+
+        self.log.info(
+            "lotus-tx: splitmarker is a plain append, so malformed orders "
+            "build but the node refuses them with the shape rule")
+        # Two splitmarker commands append two markers: the first is then not
+        # the last output, which the node rejects with bad-txns-split-marker
+        # (documented builder behavior: the tool does not police the order).
+        double_marker = self.run_lotus_tx(binary, [
+            "-regtest",
+            "-create",
+            "in={}:{}".format(fund_txid, vout["n"]),
+            "outaddr={}:{}".format(amount - Decimal(FEE) / COIN, dest),
+            "splitmarker",
+            "splitmarker",
+        ])
+        decoded = node.decoderawtransaction(double_marker)
+        marker_count = sum(1 for out in decoded["vout"]
+                           if is_marker_output(out))
+        assert_equal(marker_count, 2)
+        result = node.testmempoolaccept([double_marker])[0]
+        assert_equal(result["allowed"], False)
+        assert_equal(result["reject-reason"], "bad-txns-split-marker")
+
+        # outaddr after splitmarker: the marker is no longer the last
+        # output, same refusal.
+        marker_then_out = self.run_lotus_tx(binary, [
+            "-regtest",
+            "-create",
+            "in={}:{}".format(fund_txid, vout["n"]),
+            "outaddr={}:{}".format(amount - Decimal(FEE) / COIN, dest),
+            "splitmarker",
+            "outaddr={}:{}".format(amount - Decimal(2 * FEE) / COIN, dest),
+        ])
+        decoded = node.decoderawtransaction(marker_then_out)
+        assert is_marker_output(decoded["vout"][-2])
+        assert not is_marker_output(decoded["vout"][-1])
+        result = node.testmempoolaccept([marker_then_out])[0]
+        assert_equal(result["allowed"], False)
+        assert_equal(result["reject-reason"], "bad-txns-split-marker")
+
+    # ------------------------------------------------------------------
+    # Reorg back below the gate: the mempool re-adds exactly what the
+    # pre-gate rules accept, and forward again nothing stale survives
+    # ------------------------------------------------------------------
+    def reorg_back_below_gate_mempool(self):
+        node = self.nodes[0]
+
+        def gate_crossing_block():
+            """The lowest block on the active chain whose median time past
+            crossed the gate."""
+            block_hash = node.getbestblockhash()
+            crossing = None
+            while block_hash:
+                info = node.getblock(block_hash)
+                if info["mediantime"] >= ACTIVATION_TIME:
+                    crossing = block_hash
+                    block_hash = info["previousblockhash"]
+                else:
+                    break
+            return crossing
+
+        self.log.info(
+            "Reorg back below the gate: rewind to the gate-crossing block")
+        crossing = gate_crossing_block()
+        assert crossing is not None
+        node.invalidateblock(crossing)
+        assert node.getblockchaininfo()["mediantime"] < ACTIVATION_TIME
+
+        self.log.info(
+            "Pre-gate again: an unmarked transaction and a marker "
+            "transaction signed without the anchor are valid")
+        unmarked = node.createrawtransaction(
+            [{"txid": node.listunspent()[0]["txid"],
+              "vout": node.listunspent()[0]["vout"]}],
+            {node.getnewaddress(): Decimal(
+                int(Decimal(node.listunspent()[0]["amount"]) * COIN
+                    - FEE)) / COIN})
+        unmarked = node.signrawtransactionwithwallet(unmarked)["hex"]
+        marker_pregate_utxo = node.listunspent()[1]
+        marker_pregate = self.build_tx(marker_pregate_utxo, [
+            CTxOut(int(Decimal(marker_pregate_utxo["amount"]) * COIN) - FEE,
+                   bytes.fromhex(node.getaddressinfo(
+                       node.getnewaddress())["scriptPubKey"])),
+            marker_out(),
+        ])
+        marker_pregate = node.signrawtransactionwithwallet(
+            marker_pregate)["hex"]
+        for hex_tx in (unmarked, marker_pregate):
+            assert_equal(node.testmempoolaccept([hex_tx])[0]["allowed"], True)
+        node.sendrawtransaction(unmarked)
+        node.sendrawtransaction(marker_pregate)
+        unmarked_txid = node.decoderawtransaction(unmarked)["txid"]
+        marker_pregate_txid = node.decoderawtransaction(marker_pregate)["txid"]
+
+        self.log.info(
+            "Mine them into the new gate-crossing block: the block itself "
+            "is validated under the pre-gate rules")
+        crossing2 = node.generatetoaddress(
+            1, node.getnewaddress())[0]
+        block = node.getblock(crossing2)
+        assert unmarked_txid in block["tx"]
+        assert marker_pregate_txid in block["tx"]
+        assert node.getblockchaininfo()["mediantime"] >= ACTIVATION_TIME
+
+        self.log.info(
+            "Post-gate: a marker transaction and an anchored-signature "
+            "attempt sit in the mempool")
+        locked = node.listunspent()[0]
+        node.lockunspent(False, [{"txid": locked["txid"],
+                                  "vout": locked["vout"]}])
+        anchored = self.build_tx(locked, [
+            CTxOut(int(Decimal(locked["amount"]) * COIN) - FEE,
+                   bytes.fromhex(node.getaddressinfo(
+                       node.getnewaddress())["scriptPubKey"])),
+            marker_out(),
+        ])
+        anchored = node.signrawtransactionwithwallet(anchored)["hex"]
+        node.sendrawtransaction(anchored)
+        anchored_txid = node.decoderawtransaction(anchored)["txid"]
+        wallet_marker_txid = node.sendtoaddress(node.getnewaddress(), 3)
+        mempool = set(node.getrawmempool())
+        assert_equal(mempool, {anchored_txid, wallet_marker_txid})
+
+        self.log.info(
+            "invalidateblock back below the gate: the mempool is re-added "
+            "from scratch and keeps exactly the pre-gate-valid transactions")
+        node.invalidateblock(crossing2)
+        assert node.getblockchaininfo()["mediantime"] < ACTIVATION_TIME
+        mempool = set(node.getrawmempool())
+        assert_equal(mempool, {unmarked_txid, marker_pregate_txid})
+        assert anchored_txid not in mempool
+        assert wallet_marker_txid not in mempool
+
+        self.log.info(
+            "reconsiderblock forward: nothing stale resurrects, and the "
+            "two stay evicted")
+        node.reconsiderblock(crossing2)
+        assert_equal(node.getbestblockhash(), crossing2)
+        assert_equal(node.getrawmempool(), [])
+        assert node.getblockchaininfo()["mediantime"] >= ACTIVATION_TIME
+        # They stay evicted from the mempool but remain individually valid:
+        # resubmission is accepted (the gate eviction was not a blocklist).
+        for hex_tx in (anchored, node.gettransaction(
+                wallet_marker_txid)["hex"]):
+            assert_equal(node.testmempoolaccept([hex_tx])[0]["allowed"], True)
+        # The unmarked transaction and the pre-gate marker are confirmed
+        # again in the reconnected block.
+        assert unmarked_txid in node.getblock(crossing2)["tx"]
+        assert marker_pregate_txid in node.getblock(crossing2)["tx"]
+
+        self.log.info(
+            "Return to the pre-invalidation chain and leave a clean "
+            "mempool")
+        node.reconsiderblock(crossing)
+        assert_equal(node.getbestblockhash(),
+                     self.nodes[1].getbestblockhash())
+        assert_equal(node.getrawmempool(), [])
+        self.sync_all()
 
 
 if __name__ == '__main__':
