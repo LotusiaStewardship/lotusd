@@ -143,15 +143,17 @@ BOOST_AUTO_TEST_CASE(vendored_vector_file_is_pinned) {
     // below is the agreement between the two: the same hash is pinned at
     // test time by every public consumer (xpi-ts, bitcoinsuite,
     // lotus-test-suite), so each surface proves it carries the same bytes
-    // without reaching the monorepo.
+    // without reaching the monorepo. Compare the digest bytes directly:
+    // uint256::GetHex() prints the reversed display form.
     CSHA256 sha;
     sha.Write(json_tests::split_marker_chain_anchor_vectors,
               sizeof(json_tests::split_marker_chain_anchor_vectors));
     uint256 pinned;
     sha.Finalize(pinned.begin());
-    BOOST_CHECK_EQUAL(
-        pinned.GetHex(),
+    const std::vector<uint8_t> expected = ParseHex(
         "ed230402df4ea48cbda891b64ce7c98a77cff8f01f66e44330a03469d848b575");
+    BOOST_CHECK_EQUAL(expected.size(), uint256().size());
+    BOOST_CHECK(memcmp(pinned.begin(), expected.data(), expected.size()) == 0);
 }
 
 BOOST_AUTO_TEST_CASE(digest_vectors_bip143) {
