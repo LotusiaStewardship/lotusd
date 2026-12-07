@@ -1,26 +1,92 @@
 # Winter Solstice 2026 Network Upgrade
 
-**Version:** 12.0.0
-**Activation Date:** December 21, 2026 at 20:50:00 UTC
+**Version:** 12.2.0 (required for the boundary)
+**Activation Date:** December 21, 2026 at 20:50:00 UTC (mainnet)
 **Epoch Name:** 2nd Kings
 **Activation Timestamp:** 1797886200
 
 ## Overview
 
 The Winter Solstice 2026 upgrade continues Lotus's biannual protocol
-upgrade cadence by introducing the **2nd Kings** epoch.
+upgrade cadence in the **2nd Kings** epoch and completes the epoch's
+consensus work with three rules for two-way replay separation: the
+**split marker**, the **chain anchor**, and the **`SIGHASH_NONE` /
+`SIGHASH_SINGLE` refusal**. Every wallet, explorer, miner and signer
+must run **12.2.0 or later** across the boundary.
 
-This branch implements the 2nd Kings activation on mainnet, testnet,
-and regtest; updates the miner fund payout rules and required addresses
-for the new epoch; prepares the next scheduled epoch by adding a
-`firstChroniclesActivationTime` consensus parameter; replaces the global
-replay-protection transform with the chain-specific `CHAIN_FORK_ID` and
-activates it at 2nd Kings; and restores the strict coinbase-height
-commitment that an earlier coinbase validation change had loosened.
+This branch activates the 2nd Kings epoch on mainnet, testnet, and
+regtest; carries the miner fund payout rules and required addresses for
+the epoch; replaces the global replay-protection transform with the
+chain-specific `CHAIN_FORK_ID` and activates it at 2nd Kings; restores
+the strict coinbase-height commitment; and adds the split marker, chain
+anchor and sighash refusal at the same boundary.
 
 ## Key Changes
 
-### 1. 2nd Kings Epoch Activation
+### 1. Split Marker
+
+Every non-coinbase transaction ends with one fixed output: the **marker
+script**, value **-2 satoshis**.
+
+- The marker script is
+  `76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac`
+  (`OP_DUP OP_HASH160 <payload> OP_EQUALVERIFY OP_CHECKSIG`, the
+  standard P2PKH shape, 25 bytes).
+- The value is `-2` and not `-1` because `CTxOut::SetNull()` uses `-1`.
+- The marker is the last output, after change. It adds **34 bytes** to
+  every transaction.
+- The marker is excluded from every value sum and is never a coin: it
+  never enters the UTXO set, `gettxout` returns nothing at its outpoint,
+  and no balance counts it.
+- The coinbase never carries the marker script — any position, any
+  value is rejected.
+- **Shape rules activate at the gate.** Before the instant, nothing
+  checks where a marker-script output sits or what it is worth: such an
+  output is an ordinary output, and nodes connect across the activation
+  without stalling. From the instant, the marker script may appear only
+  as the last output with exactly `-2`
+  (`bad-txns-split-marker`); every other negative output stays invalid
+  at every height (`bad-txns-vout-negative`).
+- Implementation: `src/consensus/split_marker.h`,
+  `src/consensus/tx_check.cpp`, `src/consensus/tx_verify.cpp`.
+
+### 2. Chain Anchor
+
+Every signature hash made after the gate is the replay-protection
+preimage followed by the 32-byte hash of this chain's block at the
+**anchor height**:
+
+| Chain | Anchor height | Anchor block |
+|---|---|---|
+| Mainnet | `1428771` | `00000000004111e12901565a58cf742179df60679dba1c47696ba0cff0f6927c` |
+| Testnet | `0` (genesis) | the testnet genesis hash |
+| Regtest | `0` (genesis) | the regtest genesis hash |
+
+- The anchor is **read from the chain, not compiled in**: a node running
+  this code on another chain commits that chain's own block, and
+  signatures made here still fail there.
+- Signers hold the anchor as a network constant; `lotus-tx` takes it
+  explicitly as `-chainanchor=<hash>`.
+- A node that has not yet observed the anchor block refuses to sign
+  rather than commit a zero anchor.
+- Implementation: `src/consensus/chain_anchor.h`, `SeedChainAnchor` in
+  `src/validation.cpp`, `SCRIPT_ENABLE_CHAIN_ANCHOR` in
+  `src/script/interpreter.cpp`.
+
+### 3. SIGHASH_NONE / SIGHASH_SINGLE Refusal
+
+From the gate, `SIGHASH_NONE` and `SIGHASH_SINGLE` are refused — with
+or without `ANYONECANPAY` — at the sighash dispatch and at every signing
+surface (wallet, RPC, `lotus-tx`), with a shared error naming the rule.
+
+- A signature under either hash type still verifies after the marker is
+  deleted, so anyone could strip the marker from such a transaction and
+  hand the bare transaction to another chain. Refusing the two types is
+  what makes the marker unstrippable.
+- `SIGHASH_ALL` and `SIGHASH_ALL|ANYONECANPAY` remain usable: they
+  commit every output, marker included.
+
+### 4. 2nd Kings Epoch Activation
 
 **Technical Details:**
 
@@ -28,18 +94,14 @@ commitment that an earlier coinbase validation change had loosened.
   `activation.cpp`.
 - Activation is determined by Median Time Past (MTP), consistent with
   prior Lotus upgrades.
-- Mainnet activation timestamp: `1797886200`.
-- Testnet activation timestamp: mainnet minus 21 days.
+- Mainnet activation timestamp: `1797886200` (2026-12-21 20:50 UTC).
+- Testnet epoch activation: mainnet minus 21 days. The split marker,
+  chain anchor and refusal take their own later testnet instant, MTP
+  `1796849400` (2026-12-09 20:50 UTC), because the epoch gate passed on
+  testnet before these rules could ship.
 - Regtest activation timestamp: same as mainnet.
 
-**Benefits:**
-
-- Preserves the regular solstice-based upgrade schedule.
-- Ensures deterministic activation behavior across nodes.
-- Provides explicit network-specific activation values for testing and
-  deployment.
-
-### 2. Miner Fund Address Set Update for 2nd Kings
+### 5. Miner Fund Address Set Update for 2nd Kings
 
 **Technical Details:**
 
@@ -55,9 +117,7 @@ commitment that an earlier coinbase validation change had loosened.
   Kings epoch.
 - Ensures miners and validating nodes enforce the same coinbase output.
 
-### 3. Miner Fund Payout Mode
-
-**Technical Details:**
+### 6. Miner Fund Payout Mode
 
 - 2nd Kings uses the **fan-out** payout mode with a single address.
 - With one address, fan-out and cycling are equivalent; the coinbase is
@@ -65,277 +125,174 @@ commitment that an earlier coinbase validation change had loosened.
 - Implemented in `GetMinerFundRequiredOutputs()` via
   `BuildOutputsFanOut()` for `secondKings`.
 
-**Benefits:**
-
-- Keeps the required coinbase structure explicit for the new epoch.
-- Matches the immediately preceding 1st Kings single-address payout.
-
-### 4. 1st Chronicles Pre-Scheduling
-
-**Technical Details:**
-
-- Adds a new consensus parameter: `firstChroniclesActivationTime`.
-- Mainnet value: `1813587000` (2027-06-21 14:10:00 UTC).
-- Testnet value: mainnet minus 21 days.
-- Regtest value: same as mainnet.
-- Extends `Consensus::CoinbaseAddresses` with a `firstChronicles` field.
-- Adds `-firstchroniclesactivationtime` as a hidden command-line
-  override.
-
-**Benefits:**
-
-- Prepares the next biannual upgrade in the same branch that activates
-  2nd Kings.
-- Keeps the next epoch's activation parameter in place without changing
-  the replay-protection boundary, which section 4a sets at 2nd Kings.
-
-**Superseded for the activation point:** the chain-specific replay
-protection in section 4a restores the default to `secondKingsActivationTime`.
-The `firstChroniclesActivationTime` parameter remains in place for the epoch
-boundary.
-
-### 4a. Chain-Specific Replay Protection (2nd Kings)
-
-**Technical Details:**
+### 7. Chain-Specific Replay Protection (2nd Kings)
 
 - Introduces `CHAIN_FORK_ID = 0x4c4f54` in `src/script/sighashtype.h`.
 - `SignatureHash` commits that value whenever
   `SCRIPT_ENABLE_REPLAY_PROTECTION` is set, replacing the global
   `forkValue ^ 0xdead | 0xff0000` transform.
-- The default activation point returns to `secondKingsActivationTime`
-  (MTP `1797886200`, 2026-12-21 20:50 UTC). `-replayprotectionactivationtime`
-  remains the testnet/regtest override.
+- The default activation point is `secondKingsActivationTime` (MTP
+  `1797886200`). `-replayprotectionactivationtime` remains the
+  testnet/regtest override.
 - Signing surfaces apply the active fork id to the sighash type
   (`GetChainForkId()` / `interfaces::Chain::getChainForkId()`).
-- The transform runs before algorithm dispatch, so it covers legacy, BIP143
-  and `SIGHASH_LOTUS` signatures, including taproot spends.
-- The old `0xffdead` value is no longer valid once the chain id is active.
+- The transform runs before algorithm dispatch, so it covers legacy,
+  BIP143 and `SIGHASH_LOTUS` signatures, including taproot spends.
+- The old `0xffdead` value is no longer valid once the chain id is
+  active.
 
-**Benefits:**
-
-- Two-way, unilateral separation: a signature made for Lotus is invalid on
-  Napoleon, and a signature made for Napoleon is invalid on Lotus.
-- Remains effective if the other chain later activates the stock ABC
-  transform, because the constants differ.
-- Does not require the other chain to implement any replay protection.
-
-### 5. Coinbase Height Commitment Re-tightening
-
-**Technical Details:**
+### 8. Coinbase Height Commitment Re-tightening
 
 - Restores the strict canonical coinbase check (`OP_RETURN` followed by
-  the `logos` prefix and the serialized block height) that a prior
-  coinbase validation change loosened.
+  the `logos` prefix and the serialized block height).
 - Applies at every height after genesis, not from the 2nd Kings
   activation: every block on the chain from height 1 already carries the
-  canonical form, so the restored rule rejects no historical block. The
-  2nd Kings gate does not apply to this check.
-- Enforced as soon as this change is deployed. 12.0.0 checked the
-  commitment only from the 2nd Kings activation, so until activation a
-  node running this change rejects a coinbase that an older node accepts.
-  Every block on the chain commits its height, so no block that exists is
-  affected.
+  canonical form, so the restored rule rejects no historical block.
 - Mining software that builds its own coinbase must emit this form;
   `getblocktemplate` and the built-in miner already do.
-- The loosened check returned `true` for any non-`logos` prefix past
-  height 1,018,000, skipping the height commitment — the only mechanism
-  keeping coinbase transaction IDs unique. This re-opened a
-  duplicate-coinbase-txid overwrite (BIP30 / CVE-2012-1909 class).
 
-**Benefits:**
+## What This Means For You
 
-- Closes the coinbase uniqueness hole as soon as the change is deployed,
-  rather than waiting for the 2nd Kings activation.
-- Restores the invariant that a coinbase's height is part of its
-  transaction ID.
+### Every transaction is 34 bytes larger
 
-### 6. Functional Test Coverage for the Upgrade Boundary
+From the gate, every wallet-created transaction carries the marker as
+its final output: 34 serialized bytes. Fee estimation in 12.2.0 already
+accounts for it; older fee estimates understate size by 34 bytes.
 
-**Technical Details:**
+### Transactions signed before the gate are not covered
 
-- Extends `test/functional/logos_feature_minerfund_activation.py` to
-  cover the Winter Solstice 2026 transition.
-- Re-derives `SECOND_KINGS_SCRIPTS` from the finalized 2nd Kings
-  address.
-- Adds `FIRST_CHRONICLES_ACTIVATION_TIME` for the epoch boundary;
-  replay protection stays at 2nd Kings (section 4a).
-- Verifies that pre-2nd-Kings address sets fail once 2nd Kings has
-  activated.
-- Verifies that 2nd Kings coinbase outputs succeed after activation.
-- Confirms replay protection activates at the 2nd Kings boundary and
-  commits `CHAIN_FORK_ID`.
+Signatures made before the activation commit no anchor and keep their
+pre-activation meaning. The split marker, chain anchor and refusal
+protect transactions signed from the activation onward; completing any
+pre-signed transaction spending or being spent across the boundary
+should be done before the instant, and pre-signed transactions cannot be
+extended with a marker after signing — a signature commits the outputs
+it was made under.
+
+### Signers and indexers must recognise the marker
+
+Hardware wallets, PSBT signers, explorers and indexers will see one
+additional output per transaction after the gate: the marker script with
+`-2` satoshis. It must be rendered as-is (a `-0.000002` output), never
+counted toward balances, and never listed as spendable. A signer that
+re-derives or re-orders outputs will produce transactions the chain
+rejects; the marker must stay the final output.
+
+### The shape rules start at the gate
+
+Before the instant, marker-shaped outputs are ordinary outputs and no
+node checks their position or value; historical transactions are
+unaffected. From the instant, a transaction carrying the marker script
+anywhere but the exact final position and value is invalid
+(`bad-txns-split-marker`), and a transaction without the marker is
+invalid (`bad-txns-split-marker-missing`).
 
 ## Implementation Details
 
+### Activation Parameters
+
+- `splitMarkerActivationTime` added to `Consensus::Params`
+- Mainnet: `1797886200`; testnet: `1796849400`; regtest: mainnet's value
+- `chainAnchorHeight`: `1428771` mainnet, `0` testnet and regtest
+- Hidden overrides: `-splitmarkeractivationtime`
+
 ### Consensus Changes
 
-1. **Activation Parameters**
-
-   - `firstChroniclesActivationTime` added to `Consensus::Params`
-   - Mainnet, testnet, and regtest values assigned in
-     `src/chainparams.cpp`
-
-2. **Miner Fund Addressing**
-
-   - `Consensus::CoinbaseAddresses` now includes `secondKings` and
-     `firstChronicles` fields
-   - 2nd Kings uses a single-address miner fund set
-
-3. **Miner Fund Output Selection**
-
-   - `GetMinerFundRequiredOutputs()` dispatches to fan-out when
-     `IsSecondKingsEnabled()` becomes true
-   - The dispatch branch precedes `IsFirstKingsEnabled()`
-
-4. **Coinbase Height Commitment**
-
-   - `ContextualCheckBlock()` enforces the canonical coinbase form when
-     `IsSecondKingsEnabled()` is true
-   - The pre-activation path is unchanged
-
-5. **Replay Protection**
-
-   - Default activation references `params.secondKingsActivationTime`
-   - `SignatureHash` commits `CHAIN_FORK_ID = 0x4c4f54` instead of the
-     global `^0xdead` transform (section 4a)
-   - Command-line override remains available through
-     `-replayprotectionactivationtime`
-
-### Node Configuration Updates
-
-Hidden activation-time arguments now include:
-
-- `-firstkingsactivationtime`
-- `-secondkingsactivationtime`
-- `-firstchroniclesactivationtime`
+1. **Marker sums:** the marker output is excluded from every value sum
+   (`GetValueOut`, `CheckTransactionCommon`, `getblockstats`,
+   `analyzepsbt`) and `AddCoin` never creates a coin for it; the
+   disconnect path mirrors the skip.
+2. **Shape rules:** `CheckTransactionCommon` keeps the every-height
+   checks (no other negative output; the exact template excluded from
+   the sums); `ContextualCheckTransaction` enforces presence, the last
+   position, the exact value and the coinbase ban from the gate.
+3. **Anchor seeding:** `SeedChainAnchor` reads the anchor block from the
+   block index with `cs_main` held and stores it write-once; gated
+   signature hashes fail until it is available.
+4. **Refusal:** `ChainAnchorRuleRefusesSigHash` drives the shared
+   refusal at every signing surface beside the sighash dispatch.
 
 ### Network Parameters
 
 **Mainnet:**
 
-- 2nd Kings: `1797886200`
+- 2nd Kings / split marker / chain anchor: `1797886200`
 - 1st Chronicles (pre-scheduled): `1813587000`
 
 **Testnet:**
 
-- 2nd Kings: mainnet minus 21 days
-- 1st Chronicles: mainnet minus 21 days
+- 2nd Kings epoch: mainnet minus 21 days
+- Split marker / chain anchor: `1796849400` (2026-12-09 20:50 UTC)
 
 **Regtest:**
 
-- 2nd Kings: same as mainnet
+- Split marker: same as mainnet
 - 1st Chronicles: same as mainnet
-
-## Testing
-
-Upgrade-specific verification in this branch includes:
-
-- miner fund activation checks across the 2nd Kings boundary
-- rejection of all prior epoch address sets after 2nd Kings activates
-- acceptance of 2nd Kings-required coinbase outputs after activation
-- confirmation that replay protection activates at 2nd Kings and commits
-  `CHAIN_FORK_ID`
-- native regression coverage that a non-`logos` coinbase is rejected
-  after 2nd Kings activation
 
 ## Upgrade Instructions
 
 ### For Node Operators
 
-1. Upgrade to a release containing the Winter Solstice 2026 changes.
-2. Restart nodes before 2nd Kings activation.
-3. If using custom activation overrides in testing environments, review
+1. Upgrade to **12.2.0** before the activation for your network:
+   testnet December 9, 2026 20:50 UTC, mainnet December 21, 2026
+   20:50 UTC.
+2. Restart before the instant. A pre-12.2.0 node accepts blocks the new
+   rules reject and rejects the transactions new wallets produce; after
+   the instant it forks off.
+3. If using activation overrides in testing environments, review
+   `-splitmarkeractivationtime` alongside
    `-secondkingsactivationtime` and `-firstchroniclesactivationtime`.
 
 ### For Miners
 
-1. Update mining software before 2nd Kings activation.
+1. Update mining software before the instant and ensure the node
+   building templates is 12.2.0.
 2. Ensure coinbase construction produces the canonical
-   `OP_RETURN "logos" <height>` prefix.
-3. Ensure the coinbase produces the 2nd Kings miner fund output.
+   `OP_RETURN "logos" <height>` prefix and the 2nd Kings miner fund
+   output, and never carries the marker script.
+3. Templates from `getblocktemplate` already include marker-carrying
+   transactions; nothing else changes for block construction.
 
-### For Developers
+### For Wallet and Application Developers
 
-1. Update any code that assumes replay protection is deferred to
-   1st Chronicles; it activates at 2nd Kings.
-2. Use `secondKingsActivationTime` and `CHAIN_FORK_ID` (`0x4c4f54`)
-   as the replay-protection boundary and committed value.
-3. Verify tools that inspect miner fund outputs account for the single
-   address fan-out payout in 2nd Kings.
+1. Append the marker as the last output of every transaction created
+   from the gate: the marker script, exactly `-2` satoshis. 12.2.0's
+   wallet, `fundrawtransaction`, `walletcreatefundedpsbt` and
+   `lotus-tx splitmarker` do this for you.
+2. Sign with `SIGHASH_ALL`; `NONE` and `SINGLE` are refused from the
+   gate, including in transactions pre-signed before it.
+3. Commit the chain anchor: signatures made after the gate hash the
+   anchor block; offline tools receive it via `-chainanchor` or the
+   network constant for the chain.
+4. Update balance, UTXO and history rendering for the `-0.000002`
+   marker output, and expect 34 more bytes per transaction.
 
 ## Version History
 
-- **12.0.0** - Winter Solstice 2026 (2nd Kings)
+- **12.2.0** - Winter Solstice 2026 (2nd Kings): split marker, chain
+  anchor, sighash refusal
+- **12.0.0** - Winter Solstice 2026 (2nd Kings): epoch activation, miner
+  fund, chain-specific replay protection
 - **11.4.13** - Summer Solstice 2026 (1st Kings)
 - **10.4.9** - Winter Solstice 2025 (2nd Samuel)
 
-## Technical Specifications
+## Testing
 
-### 2nd Kings Miner Fund Output Logic
+Upgrade-specific verification in this branch includes:
 
-```cpp
-if (IsSecondKingsEnabled(params, pindexPrev)) {
-    return BuildOutputsFanOut(params.coinbasePayoutAddresses.secondKings,
-                              pindexPrev, blockReward);
-}
-```
-
-### Coinbase Height Commitment (post-activation)
-
-```cpp
-if (IsSecondKingsEnabled(params, pindexPrev)) {
-    const CScript expect =
-        CScript() << OP_RETURN << COINBASE_PREFIX << nHeight;
-    if (block.vtx[0]->vout[0].scriptPubKey.size() < expect.size() ||
-        !std::equal(expect.begin(), expect.end(),
-                    block.vtx[0]->vout[0].scriptPubKey.begin())) {
-        return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
-                             "bad-cb-height",
-                             "block height mismatch in coinbase");
-    }
-    return true;
-}
-```
-
-### Replay Protection Default Activation
-
-```cpp
-static bool IsReplayProtectionEnabled(const Consensus::Params &params,
-                                      int64_t nMedianTimePast) {
-    return nMedianTimePast >=
-           gArgs.GetArg("-replayprotectionactivationtime",
-                        params.secondKingsActivationTime);
-}
-```
-
-## Impact Summary
-
-### Consensus
-
-- Introduces the 2nd Kings activation boundary.
-- Changes the required miner fund coinbase structure at activation.
-- Restores the strict coinbase height commitment.
-- Pre-schedules the next epoch's activation parameter.
-
-### Miner Fund Enforcement
-
-- Adds the 2nd Kings fan-out with a single required payout destination.
-
-### Coinbase Uniqueness
-
-- Closes the duplicate-coinbase-txid overwrite by re-enforcing the
-  canonical height commitment.
-
-### Replay Protection
-
-- Defers the default replay protection activation point to 1st
-  Chronicles.
-- Leaves the manual override path intact for testing.
-
-### Validation and Testing
-
-- Extends functional coverage to the Winter Solstice 2026 boundary.
-- Adds native regression coverage for the coinbase height commitment.
+- unit vectors for the anchored signature digests and the refusal
+- marker shape, value, dust-exemption, coin-exclusion and gating tests
+  on both sides of the boundary
+- a squatted-output scenario mined before the gate and carried across it
+  without stalling, with exact UTXO-set arithmetic
+- coinbase marker rejection, marker-only transaction acceptance, and
+  marker-aware block statistics
+- wallet, raw-transaction, PSBT and `lotus-tx` signing surfaces with
+  anchored signatures and the refusal
+- mempool coherence across the gate, including reorgs back below it
+- miner fund activation checks across the 2nd Kings boundary
+- native regression coverage that a non-`logos` coinbase is rejected
+  after 2nd Kings activation
 
 ## References
 
@@ -344,13 +301,19 @@ static bool IsReplayProtectionEnabled(const Consensus::Params &params,
 - `src/consensus/addresses.h`
 - `src/consensus/activation.h`
 - `src/consensus/activation.cpp`
+- `src/consensus/split_marker.h`
+- `src/consensus/chain_anchor.h`
 - `src/minerfund.cpp`
 - `src/init.cpp`
 - `src/validation.cpp`
+- `doc/chain-mechanics.md` (the "Split marker and chain anchor" section)
+- `test/functional/split_marker.py`
+- `test/functional/chain_anchor.py`
+- `test/functional/rpc_chain_anchor_signing_surfaces.py`
+- `test/functional/rpc_chain_anchor_verifydb.py`
 - `test/functional/logos_feature_minerfund_activation.py`
-- `src/test/validation_block_tests.cpp`
 
 ---
 
 _This document describes the technical changes included in the Winter
-Solstice 2026 upgrade branch and the consensus behavior they introduce._
+Solstice 2026 upgrade and the consensus behavior they introduce._
