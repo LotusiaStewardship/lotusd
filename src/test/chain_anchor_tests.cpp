@@ -135,19 +135,19 @@ BOOST_AUTO_TEST_CASE(digest_vectors_bip143) {
     CTransaction tx{mtx};
     PrecomputedTransactionData cache(tx, {CTxOut(INPUT_AMOUNT, PREVOUT_SCRIPT)});
 
-    const uint32_t adr003 =
+    const uint32_t replay_flags =
         SCRIPT_ENABLE_SIGHASH_FORKID | SCRIPT_ENABLE_REPLAY_PROTECTION;
-    const uint32_t adr004 = adr003 | SCRIPT_ENABLE_CHAIN_ANCHOR;
+    const uint32_t anchor_flags = replay_flags | SCRIPT_ENABLE_CHAIN_ANCHOR;
 
     // BIP143 ALL|FORKID.
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
-                      SigHashType().withForkId(), cache, adr003)
+                      SigHashType().withForkId(), cache, replay_flags)
             .GetHex(),
         "d6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6");
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
-                      SigHashType().withForkId(), cache, adr004)
+                      SigHashType().withForkId(), cache, anchor_flags)
             .GetHex(),
         "78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c");
 
@@ -155,13 +155,13 @@ BOOST_AUTO_TEST_CASE(digest_vectors_bip143) {
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
                       SigHashType().withForkId().withAnyoneCanPay(), cache,
-                      adr003)
+                      replay_flags)
             .GetHex(),
         "311438a003b3a4755667226cd1768e60385ee6be9a0013b1fb729564d630839b");
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
                       SigHashType().withForkId().withAnyoneCanPay(), cache,
-                      adr004)
+                      anchor_flags)
             .GetHex(),
         "0234c1b52c522fb1d6de324265b1eae89352c4e64f925c7702feae15d0cb9bca");
 }
@@ -172,19 +172,19 @@ BOOST_AUTO_TEST_CASE(digest_vectors_lotus) {
     CTransaction tx{mtx};
     PrecomputedTransactionData cache(tx, {CTxOut(INPUT_AMOUNT, PREVOUT_SCRIPT)});
 
-    const uint32_t adr003 =
+    const uint32_t replay_flags =
         SCRIPT_ENABLE_SIGHASH_FORKID | SCRIPT_ENABLE_REPLAY_PROTECTION;
-    const uint32_t adr004 = adr003 | SCRIPT_ENABLE_CHAIN_ANCHOR;
+    const uint32_t anchor_flags = replay_flags | SCRIPT_ENABLE_CHAIN_ANCHOR;
 
     // SIGHASH_LOTUS ALL|LOTUS.
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
-                      SigHashType().withLotus(), cache, adr003)
+                      SigHashType().withLotus(), cache, replay_flags)
             .GetHex(),
         "85274f3a10316a3f5437ce5a54a55052bd36adb09ed8323c255d7b3cb03daff6");
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
-                      SigHashType().withLotus(), cache, adr004)
+                      SigHashType().withLotus(), cache, anchor_flags)
             .GetHex(),
         "dd46aecfa890c7cbdcbcef1922df9a7de29ade408acd7a06d942d6082b30dd73");
 
@@ -193,13 +193,13 @@ BOOST_AUTO_TEST_CASE(digest_vectors_lotus) {
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
                       SigHashType().withLotus().withAnyoneCanPay(), cache,
-                      adr003)
+                      replay_flags)
             .GetHex(),
         "d6148f5dcfbde21db0f23b7bb8f89b4116642ec8abdb612be51864203185268d");
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
                       SigHashType().withLotus().withAnyoneCanPay(), cache,
-                      adr004)
+                      anchor_flags)
             .GetHex(),
         "f2c0e3456e0c51e366185a697f4efea6dd65e1b72582b0e3b32975a3ea55fda8");
 
@@ -212,12 +212,12 @@ BOOST_AUTO_TEST_CASE(digest_vectors_lotus) {
         0xffffffff);
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::optional<ScriptExecutionData>(execdata),
-                      PREVOUT_SCRIPT, SigHashType().withLotus(), cache, adr003)
+                      PREVOUT_SCRIPT, SigHashType().withLotus(), cache, replay_flags)
             .GetHex(),
         "150ea352acf278672f1339e21da57b9f0b61d62d656aa787dd1ffebeb817303a");
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::optional<ScriptExecutionData>(execdata),
-                      PREVOUT_SCRIPT, SigHashType().withLotus(), cache, adr004)
+                      PREVOUT_SCRIPT, SigHashType().withLotus(), cache, anchor_flags)
             .GetHex(),
         "d412879cfe0d1d6d6c2906b50ce5e780b3add847d380f25f459844d2e86bd8f8");
 }
@@ -228,9 +228,9 @@ BOOST_AUTO_TEST_CASE(digest_vectors_legacy) {
     CTransaction tx{mtx};
     PrecomputedTransactionData cache(tx, {CTxOut(INPUT_AMOUNT, PREVOUT_SCRIPT)});
 
-    const uint32_t adr003 =
+    const uint32_t replay_flags =
         SCRIPT_ENABLE_SIGHASH_FORKID | SCRIPT_ENABLE_REPLAY_PROTECTION;
-    const uint32_t adr004 = adr003 | SCRIPT_ENABLE_CHAIN_ANCHOR;
+    const uint32_t anchor_flags = replay_flags | SCRIPT_ENABLE_CHAIN_ANCHOR;
 
     // The legacy serializer carries the anchor too. On-chain it cannot
     // verify: SCRIPT_ENABLE_SIGHASH_FORKID is always set and
@@ -238,12 +238,12 @@ BOOST_AUTO_TEST_CASE(digest_vectors_legacy) {
     // LOTUS (MUST_USE_FORKID), so this vector is for offline verifiers only.
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT, SigHashType(), cache,
-                      adr003)
+                      replay_flags)
             .GetHex(),
         "d7c9e838fb228236b72d683fc1e6d3d2d40ce77aad7a8edc422e01d85b7ffa99");
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT, SigHashType(), cache,
-                      adr004)
+                      anchor_flags)
             .GetHex(),
         "459b36965876c23fb2b5df95be70d207e7e24114b96a699a403f71d420a2451a");
 }
@@ -256,26 +256,26 @@ BOOST_AUTO_TEST_CASE(missing_anchor_fails_gated_signature_hash) {
     CTransaction tx{mtx};
     PrecomputedTransactionData cache(tx, {CTxOut(INPUT_AMOUNT, PREVOUT_SCRIPT)});
 
-    const uint32_t adr004 = SCRIPT_ENABLE_SIGHASH_FORKID |
+    const uint32_t anchor_flags = SCRIPT_ENABLE_SIGHASH_FORKID |
                             SCRIPT_ENABLE_REPLAY_PROTECTION |
                             SCRIPT_ENABLE_CHAIN_ANCHOR;
 
     uint256 sighash;
     BOOST_CHECK(!SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT, tx, 0,
                                SigHashType().withForkId(), INPUT_AMOUNT,
-                               &cache, adr004));
+                               &cache, anchor_flags));
     BOOST_CHECK(!SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT, tx, 0,
                                SigHashType().withLotus(), INPUT_AMOUNT, &cache,
-                               adr004));
+                               anchor_flags));
     BOOST_CHECK(!SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT, tx, 0,
-                               SigHashType(), INPUT_AMOUNT, &cache, adr004));
+                               SigHashType(), INPUT_AMOUNT, &cache, anchor_flags));
 
     // Once the anchor is observed the same calls succeed, and they produce
     // the anchored vectors, not zero-anchored digests.
     SetChainAnchorBlockHash(uint256S(MAINNET_ANCHOR_HEX));
     BOOST_CHECK_EQUAL(
         ComputeDigest(tx, std::nullopt, PREVOUT_SCRIPT,
-                      SigHashType().withForkId(), cache, adr004)
+                      SigHashType().withForkId(), cache, anchor_flags)
             .GetHex(),
         "78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c");
 }
@@ -289,10 +289,10 @@ BOOST_AUTO_TEST_CASE(none_and_single_are_refused_after_the_gate) {
     CTransaction tx{mtx};
     PrecomputedTransactionData cache(tx, {CTxOut(INPUT_AMOUNT, PREVOUT_SCRIPT)});
 
-    const uint32_t adr004 = SCRIPT_ENABLE_SIGHASH_FORKID |
+    const uint32_t anchor_flags = SCRIPT_ENABLE_SIGHASH_FORKID |
                             SCRIPT_ENABLE_REPLAY_PROTECTION |
                             SCRIPT_ENABLE_CHAIN_ANCHOR;
-    const uint32_t adr003 =
+    const uint32_t replay_flags =
         SCRIPT_ENABLE_SIGHASH_FORKID | SCRIPT_ENABLE_REPLAY_PROTECTION;
 
     for (bool acp : {false, true}) {
@@ -310,22 +310,22 @@ BOOST_AUTO_TEST_CASE(none_and_single_are_refused_after_the_gate) {
             // Refused under the gate.
             BOOST_CHECK(!SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT,
                                        tx, 0, legacy, INPUT_AMOUNT, &cache,
-                                       adr004));
+                                       anchor_flags));
             BOOST_CHECK(!SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT,
                                        tx, 0, forkid, INPUT_AMOUNT, &cache,
-                                       adr004));
+                                       anchor_flags));
             BOOST_CHECK(!SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT,
                                        tx, 0, lotus, INPUT_AMOUNT, &cache,
-                                       adr004));
+                                       anchor_flags));
 
             // Still computable before the gate (their pre-gate behavior is
             // unchanged), whatever the serializer says of them.
             BOOST_CHECK(SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT,
                                       tx, 0, forkid, INPUT_AMOUNT, &cache,
-                                      adr003));
+                                      replay_flags));
             BOOST_CHECK(SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT,
                                       tx, 0, lotus, INPUT_AMOUNT, &cache,
-                                      adr003));
+                                      replay_flags));
         }
     }
 
@@ -333,10 +333,10 @@ BOOST_AUTO_TEST_CASE(none_and_single_are_refused_after_the_gate) {
     uint256 sighash;
     BOOST_CHECK(SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT, tx, 0,
                               SigHashType().withForkId().withAnyoneCanPay(),
-                              INPUT_AMOUNT, &cache, adr004));
+                              INPUT_AMOUNT, &cache, anchor_flags));
     BOOST_CHECK(SignatureHash(sighash, std::nullopt, PREVOUT_SCRIPT, tx, 0,
                               SigHashType().withLotus().withAnyoneCanPay(),
-                              INPUT_AMOUNT, &cache, adr004));
+                              INPUT_AMOUNT, &cache, anchor_flags));
 }
 
 BOOST_AUTO_TEST_CASE(ecdsa_and_schnorr_reach_the_same_dispatch) {
@@ -353,9 +353,9 @@ BOOST_AUTO_TEST_CASE(ecdsa_and_schnorr_reach_the_same_dispatch) {
     CTransaction tx{mtx};
     PrecomputedTransactionData cache(tx, {CTxOut(INPUT_AMOUNT, PREVOUT_SCRIPT)});
 
-    const uint32_t adr003 =
+    const uint32_t replay_flags =
         SCRIPT_ENABLE_SIGHASH_FORKID | SCRIPT_ENABLE_REPLAY_PROTECTION;
-    const uint32_t adr004 = adr003 | SCRIPT_ENABLE_CHAIN_ANCHOR;
+    const uint32_t anchor_flags = replay_flags | SCRIPT_ENABLE_CHAIN_ANCHOR;
 
     // The P2PK prevout this input spends.
     const CScript p2pk =
@@ -363,10 +363,10 @@ BOOST_AUTO_TEST_CASE(ecdsa_and_schnorr_reach_the_same_dispatch) {
 
     const uint256 anchored =
         ComputeDigest(tx, std::nullopt, p2pk, SigHashType().withForkId(),
-                      cache, adr004);
+                      cache, anchor_flags);
     const uint256 anchorless =
         ComputeDigest(tx, std::nullopt, p2pk, SigHashType().withForkId(),
-                      cache, adr003);
+                      cache, replay_flags);
     BOOST_CHECK(anchored != anchorless);
 
     std::vector<uint8_t> ecdsa;
@@ -384,12 +384,12 @@ BOOST_AUTO_TEST_CASE(ecdsa_and_schnorr_reach_the_same_dispatch) {
         TransactionSignatureChecker checker(&tx, 0, INPUT_AMOUNT, cache);
         ScriptError serror = ScriptError::OK;
         const CScript script_sig = CScript() << ecdsa;
-        BOOST_CHECK(VerifyScript(script_sig, p2pk, adr004, checker, &serror));
+        BOOST_CHECK(VerifyScript(script_sig, p2pk, anchor_flags, checker, &serror));
         std::vector<uint8_t> wrong_ecdsa;
         BOOST_CHECK(key.SignECDSA(anchorless, wrong_ecdsa));
         wrong_ecdsa.push_back(0x41);
         const CScript wrong_sig = CScript() << wrong_ecdsa;
-        BOOST_CHECK(!VerifyScript(wrong_sig, p2pk, adr004, checker, &serror));
+        BOOST_CHECK(!VerifyScript(wrong_sig, p2pk, anchor_flags, checker, &serror));
         BOOST_CHECK(serror == ScriptError::SIG_NULLFAIL);
     }
 
@@ -398,14 +398,14 @@ BOOST_AUTO_TEST_CASE(ecdsa_and_schnorr_reach_the_same_dispatch) {
         TransactionSignatureChecker checker(&tx, 0, INPUT_AMOUNT, cache);
         ScriptError serror = ScriptError::OK;
         const CScript script_sig = CScript() << schnorr_sig;
-        BOOST_CHECK(VerifyScript(script_sig, p2pk, adr004, checker, &serror));
+        BOOST_CHECK(VerifyScript(script_sig, p2pk, anchor_flags, checker, &serror));
         SchnorrSig wrong_schnorr;
         BOOST_CHECK(key.SignSchnorr(anchorless, wrong_schnorr));
         std::vector<uint8_t> wrong_schnorr_sig(wrong_schnorr.begin(),
                                                wrong_schnorr.end());
         wrong_schnorr_sig.push_back(0x41);
         const CScript wrong_sig = CScript() << wrong_schnorr_sig;
-        BOOST_CHECK(!VerifyScript(wrong_sig, p2pk, adr004, checker, &serror));
+        BOOST_CHECK(!VerifyScript(wrong_sig, p2pk, anchor_flags, checker, &serror));
         BOOST_CHECK(serror == ScriptError::SIG_NULLFAIL);
     }
 
@@ -415,11 +415,11 @@ BOOST_AUTO_TEST_CASE(ecdsa_and_schnorr_reach_the_same_dispatch) {
         GenericTransactionSignatureChecker<CTransaction> checker(
             &tx, 0, INPUT_AMOUNT, cache);
         BOOST_CHECK(checker.CheckSig(ecdsa, ToByteVector(pubkey), std::nullopt,
-                                     p2pk, adr004));
+                                     p2pk, anchor_flags));
         BOOST_CHECK(checker.CheckSig(schnorr_sig, ToByteVector(pubkey),
-                                     std::nullopt, p2pk, adr004));
+                                     std::nullopt, p2pk, anchor_flags));
         BOOST_CHECK(!checker.CheckSig(ecdsa, ToByteVector(pubkey),
-                                      std::nullopt, p2pk, adr003));
+                                      std::nullopt, p2pk, replay_flags));
     }
 }
 

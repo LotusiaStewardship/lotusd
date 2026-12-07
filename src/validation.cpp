@@ -352,7 +352,7 @@ void SeedChainAnchor(const Consensus::Params &params) {
         (tip && tip->nHeight >= height) ? ::ChainActive()[height] : nullptr;
     if (anchor != nullptr) {
         SetChainAnchorBlockHash(anchor->GetBlockHash());
-        LogPrintf("Chain anchor (ADR 004, rule 2) seeded at height %d: %s\n",
+        LogPrintf("Chain anchor seeded at height %d: %s\n",
                   height, anchor->GetBlockHash().ToString());
     }
 }
