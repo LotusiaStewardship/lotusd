@@ -47,9 +47,8 @@ bool IsChainAnchorRuleActive();
  * shared string so wallet, RPC and lotus-tx errors name the same rule.
  */
 constexpr const char CHAIN_ANCHOR_SIGHASH_REFUSAL[] =
-    "SIGHASH_NONE and SIGHASH_SINGLE are refused by the chain anchor rule "
-    "(ADR 004): signatures must use SIGHASH_ALL while the split marker rules "
-    "are active";
+    "SIGHASH_NONE and SIGHASH_SINGLE are refused by the chain anchor rule: "
+    "signatures must use SIGHASH_ALL while the split marker rules are active";
 
 /**
  * The refusal signing surfaces must report when a signature is requested
@@ -57,9 +56,8 @@ constexpr const char CHAIN_ANCHOR_SIGHASH_REFUSAL[] =
  * been observed: the signature must fail rather than commit a zero anchor.
  */
 constexpr const char CHAIN_ANCHOR_UNOBSERVED_REFUSAL[] =
-    "The chain anchor rule (ADR 004) is active, but this chain's anchor "
-    "block has not been observed yet, so no gated signature exists; refusing "
-    "to sign";
+    "The chain anchor rule is active, but this chain's anchor block has not "
+    "been observed yet, so no gated signature exists; refusing to sign";
 
 /**
  * Whether a signature with this sighash type must be refused right now under

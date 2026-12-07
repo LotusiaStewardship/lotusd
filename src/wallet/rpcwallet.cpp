@@ -3928,7 +3928,7 @@ void FundTransaction(CWallet *const pwallet, CMutableTransaction &tx,
             if (IsSplitMarkerScript(tx.vout[idx].scriptPubKey)) {
                 throw JSONRPCError(
                     RPC_INVALID_PARAMETER,
-                    "The split marker output (ADR 004) must be the last "
+                    "The split marker output must be the last "
                     "output with exactly -2 satoshis (output " +
                         std::to_string(idx) + " carries the marker script "
                         "instead)");
