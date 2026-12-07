@@ -7,6 +7,7 @@
 from decimal import Decimal
 
 from test_framework.messages import CTransaction, FromHex, ToHex
+from test_framework.split_marker import money_vouts, split_marker_active
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_approx, assert_equal
 
@@ -53,21 +54,23 @@ class WalletGroupTest(BitcoinTestFramework):
         #   given address, and leave the rest
         txid1 = self.nodes[1].sendtoaddress(self.nodes[0].getnewaddress(), 0.2)
         tx1 = self.nodes[1].getrawtransaction(txid1, True)
-        # txid1 should have 1 input and 2 outputs
+        # txid1 should have 1 input and 2 money outputs (while the split
+        # marker rules are active, the wallet send also carries the marker
+        # output, which is never a coin and is excluded here)
         assert_equal(1, len(tx1["vin"]))
-        assert_equal(2, len(tx1["vout"]))
+        assert_equal(2, len(money_vouts(tx1)))
         # one output should be 0.2, the other should be ~0.3
-        v = sorted([vout["value"] for vout in tx1["vout"]])
+        v = sorted([vout["value"] for vout in money_vouts(tx1)])
         assert_approx(v[0], 0.2)
         assert_approx(v[1], 0.3, 0.01)
 
         txid2 = self.nodes[2].sendtoaddress(self.nodes[0].getnewaddress(), 0.2)
         tx2 = self.nodes[2].getrawtransaction(txid2, True)
-        # txid2 should have 2 inputs and 2 outputs
+        # txid2 should have 2 inputs and 2 money outputs
         assert_equal(2, len(tx2["vin"]))
-        assert_equal(2, len(tx2["vout"]))
+        assert_equal(2, len(money_vouts(tx2)))
         # one output should be 0.2, the other should be ~1.3
-        v = sorted([vout["value"] for vout in tx2["vout"]])
+        v = sorted([vout["value"] for vout in money_vouts(tx2)])
         assert_approx(v[0], 0.2)
         assert_approx(v[1], 1.3, 0.01)
 
@@ -90,12 +93,12 @@ class WalletGroupTest(BitcoinTestFramework):
         # detrimental to transaction cost
         txid3 = self.nodes[1].sendtoaddress(self.nodes[0].getnewaddress(), 1.4)
         tx3 = self.nodes[1].getrawtransaction(txid3, True)
-        # tx3 should have 2 inputs and 2 outputs
+        # tx3 should have 2 inputs and 2 money outputs
         assert_equal(2, len(tx3["vin"]))
-        assert_equal(2, len(tx3["vout"]))
+        assert_equal(2, len(money_vouts(tx3)))
         # the accumulated value should be 1.5, so the outputs should be
         # ~0.1 and 1.4 and should come from the same destination
-        values = sorted([vout["value"] for vout in tx3["vout"]])
+        values = sorted([vout["value"] for vout in money_vouts(tx3)])
         assert_approx(values[0], 0.1, 0.01)
         assert_approx(values[1], 1.4)
 
@@ -113,23 +116,29 @@ class WalletGroupTest(BitcoinTestFramework):
         self.sync_all()
         txid4 = self.nodes[3].sendtoaddress(self.nodes[0].getnewaddress(), 0.1)
         tx4 = self.nodes[3].getrawtransaction(txid4, True)
-        # tx4 should have 2 inputs and 2 outputs although one output would
-        # have been enough and the transaction caused higher fees
+        # tx4 should have 2 inputs and 2 money outputs although one output
+        # would have been enough and the transaction caused higher fees
         assert_equal(2, len(tx4["vin"]))
-        assert_equal(2, len(tx4["vout"]))
+        assert_equal(2, len(money_vouts(tx4)))
 
         addr_aps2 = self.nodes[3].getnewaddress()
         [self.nodes[0].sendtoaddress(addr_aps2, 1) for _ in range(5)]
         self.nodes[0].generate(1)
         self.sync_all()
+        # While the split marker rules are active the funding adds the
+        # marker's 34 bytes to every candidate, shifting both logged fees
+        # by 34 sat at the default 1 sat/B rate; the 294 sat grouped /
+        # non-grouped difference (see set_test_params) is unchanged.
+        marker_fee = 34 if split_marker_active(self.nodes[3]) else 0
         with self.nodes[3].assert_debug_log([
-                'Fee non-grouped = 519, grouped = 813, using non-grouped']):
+                'Fee non-grouped = {}, grouped = {}, using non-grouped'.format(
+                    519 + marker_fee, 813 + marker_fee)]):
             txid5 = self.nodes[3].sendtoaddress(self.nodes[0].getnewaddress(),
                                                 2.950)
         tx5 = self.nodes[3].getrawtransaction(txid5, True)
-        # tx5 should have 3 inputs (1.0, 1.0, 1.0) and 2 outputs
+        # tx5 should have 3 inputs (1.0, 1.0, 1.0) and 2 money outputs
         assert_equal(3, len(tx5["vin"]))
-        assert_equal(2, len(tx5["vout"]))
+        assert_equal(2, len(money_vouts(tx5)))
 
         # Test wallet option maxapsfee with node 4, which sets maxapsfee
         # 1 sat higher, crossing the threshold from non-grouped to grouped.
@@ -138,13 +147,14 @@ class WalletGroupTest(BitcoinTestFramework):
         self.nodes[0].generate(1)
         self.sync_all()
         with self.nodes[4].assert_debug_log([
-                'Fee non-grouped = 519, grouped = 813, using grouped']):
+                'Fee non-grouped = {}, grouped = {}, using grouped'.format(
+                    519 + marker_fee, 813 + marker_fee)]):
             txid6 = self.nodes[4].sendtoaddress(self.nodes[0].getnewaddress(),
                                                 2.950)
         tx6 = self.nodes[4].getrawtransaction(txid6, True)
-        # tx6 should have 5 inputs and 2 outputs
+        # tx6 should have 5 inputs and 2 money outputs
         assert_equal(5, len(tx6["vin"]))
-        assert_equal(2, len(tx6["vout"]))
+        assert_equal(2, len(money_vouts(tx6)))
 
         # Empty out node2's wallet
         self.nodes[2].sendtoaddress(address=self.nodes[0].getnewaddress(

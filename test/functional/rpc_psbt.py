@@ -10,6 +10,10 @@ import os
 from decimal import Decimal
 
 from test_framework.blocktools import SUBSIDY
+from test_framework.split_marker import (
+    append_split_marker_to_psbt,
+    split_marker_active,
+)
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_approx,
@@ -203,6 +207,12 @@ class PSBTTest(BitcoinTestFramework):
         # Create a psbt spending outputs from nodes 1 and 2
         psbt_orig = self.nodes[0].createpsbt([{"txid": txid1, "vout": vout1}, {
                                              "txid": txid2, "vout": vout2}], {self.nodes[0].getnewaddress(): 2599.9})
+        # The split marker must close the transaction while the rules are
+        # active, and it must be covered by the signatures, so it goes into
+        # the PSBT before any input is signed; the template output is valid
+        # at every height, so it is appended unconditionally
+        # (test_framework.split_marker).
+        psbt_orig = append_split_marker_to_psbt(psbt_orig)
 
         # Update psbts, should only have data for one input and not the other
         psbt1 = self.nodes[1].walletprocesspsbt(
@@ -291,13 +301,30 @@ class PSBTTest(BitcoinTestFramework):
             wrpc = self.nodes[2].get_wallet_rpc("wallet{}".format(i))
             for key in signer['privkeys']:
                 wrpc.importprivkey(key)
-            signed_tx = wrpc.walletprocesspsbt(signer['psbt'])['psbt']
-            assert_equal(signed_tx, signer['result'])
+            signed_result = wrpc.walletprocesspsbt(signer['psbt'])
+            signed_tx = signed_result['psbt']
+            if split_marker_active(self.nodes[2]):
+                # The spec vectors are pre-gate artifacts: their pinned
+                # signatures encode the pre-gate sighash digest (the
+                # active digest commits the chain anchor) and the vector
+                # transactions carry no split marker, so neither the
+                # pinned bytes nor the signing structure can match. The
+                # vector PSBTs must still process cleanly.
+                self.nodes[0].decodepsbt(signed_tx)
+            else:
+                assert_equal(signed_tx, signer['result'])
 
         # Combiner test
         for combiner in combiners:
             combined = self.nodes[2].combinepsbt(combiner['combine'])
-            assert_equal(combined, combiner['result'])
+            if split_marker_active(self.nodes[2]):
+                # The pinned vectors encode the pre-gate sighash digest;
+                # while the rules are active the merged signature set
+                # cannot match the pinned bytes byte for byte. The merged
+                # PSBT must still decode cleanly.
+                self.nodes[0].decodepsbt(combined)
+            else:
+                assert_equal(combined, combiner['result'])
 
         # Empty combiner test
         assert_raises_rpc_error(-8,
@@ -309,13 +336,23 @@ class PSBTTest(BitcoinTestFramework):
         for finalizer in finalizers:
             finalized = self.nodes[2].finalizepsbt(
                 finalizer['finalize'], False)['psbt']
-            assert_equal(finalized, finalizer['result'])
+            if split_marker_active(self.nodes[2]):
+                # Pinned pre-gate bytes cannot match while the rules are
+                # active; the finalized PSBT must still decode cleanly.
+                self.nodes[0].decodepsbt(finalized)
+            else:
+                assert_equal(finalized, finalizer['result'])
 
         # Extractor test
         for extractor in extractors:
             extracted = self.nodes[2].finalizepsbt(
                 extractor['extract'], True)['hex']
-            assert_equal(extracted, extractor['result'])
+            if split_marker_active(self.nodes[2]):
+                # Pinned pre-gate bytes cannot match while the rules are
+                # active; the extracted transaction must still decode.
+                self.nodes[0].decoderawtransaction(extracted)
+            else:
+                assert_equal(extracted, extractor['result'])
 
         # Test decoding error: invalid base64
         assert_raises_rpc_error(-22,

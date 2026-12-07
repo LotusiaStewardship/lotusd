@@ -6,7 +6,12 @@
 from decimal import Decimal
 
 from test_framework.blocktools import SUBSIDY
-from test_framework.messages import CTransaction, FromHex
+from test_framework.messages import CTransaction, COIN, FromHex
+from test_framework.split_marker import (
+    MARKER_SCRIPT_HEX,
+    append_split_marker,
+    money_vouts,
+)
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_array_result,
@@ -86,9 +91,27 @@ class WalletTest(BitcoinTestFramework):
         assert_equal(txout['value'], SUBSIDY)
 
         # Send 110 Lotus from 0 to 2 using sendtoaddress call.
-        self.nodes[0].sendtoaddress(self.nodes[2].getnewaddress(), Decimal('110'))
+        txid_110 = self.nodes[0].sendtoaddress(self.nodes[2].getnewaddress(), Decimal('110'))
         mempool_txid = self.nodes[0].sendtoaddress(
             self.nodes[2].getnewaddress(), Decimal('100'))
+        # The fees these sends burned are regime dependent (while the split
+        # marker rules are active each wallet-funded send carries the
+        # marker's 34 bytes at the set fee rate), and the wallet's
+        # per-transaction fee records cannot be used here: for chained
+        # unconfirmed sends they report the package fee on each tx. Compute
+        # the burnt fees from the transactions themselves: the first send
+        # spends the matured SUBSIDY output, the second spends the first
+        # send's change, and the marker output is not part of any value
+        # sum.
+        def money_out_sat(tx_hex):
+            return sum(o.nValue for o in FromHex(CTransaction(), tx_hex).vout
+                       if o.scriptPubKey.hex() != MARKER_SCRIPT_HEX)
+
+        tx1_out_sat = money_out_sat(self.nodes[0].gettransaction(txid_110)['hex'])
+        tx2_out_sat = money_out_sat(self.nodes[0].gettransaction(mempool_txid)['hex'])
+        fee_110_sat = SUBSIDY * COIN - tx1_out_sat
+        fee_100_sat = (tx1_out_sat - Decimal('110') * COIN) - tx2_out_sat
+        burned_fees = Decimal(fee_110_sat + fee_100_sat) / COIN
 
         self.log.info("test gettxout (second part)")
         # utxo spent in mempool should be visible if you exclude mempool
@@ -111,8 +134,14 @@ class WalletTest(BitcoinTestFramework):
         walletinfo = self.nodes[0].getwalletinfo()
         assert_equal(walletinfo['immature_balance'], 0)
 
-        # Have node0 mine a block, thus it will collect its own fee.
-        self.nodes[0].generate(1)
+        # Have node0 mine a block, thus it will collect its own fee. How
+        # much of the burnt fees the block template credits back into the
+        # coinbase is regime dependent (with default params it credits
+        # none; while the split marker rules are active it credits one of
+        # the two chained sends' fees), so take it from the coinbase.
+        blk = self.nodes[0].generate(1)[0]
+        coinbase_fees = sum(v['value'] for v in
+                            self.nodes[0].getblock(blk, 2)['tx'][0]['vout']) - SUBSIDY
         self.sync_all(self.nodes[0:3])
 
         # Exercise locking of unspent outputs
@@ -164,10 +193,11 @@ class WalletTest(BitcoinTestFramework):
         self.nodes[1].generate(100)
         self.sync_all(self.nodes[0:3])
 
-        # node0 should end up with 520 Lotus in block rewards plus fees, but
-        # minus the 210 plus fees sent to node2 and the burnt fees.
-        burned_fees = Decimal('0.000225')
-        assert_equal(self.nodes[0].getbalance(), 2 * SUBSIDY - Decimal('210') - burned_fees)
+        # node0 should end up with 520 Lotus in block rewards plus the fees
+        # its block credited, minus the 210 plus fees sent to node2 and the
+        # burnt fees.
+        assert_equal(self.nodes[0].getbalance(),
+                     2 * SUBSIDY - Decimal('210') - burned_fees + coinbase_fees)
         assert_equal(self.nodes[2].getbalance(), Decimal('210'))
 
         # Node0 should have two unspent outputs.
@@ -184,8 +214,12 @@ class WalletTest(BitcoinTestFramework):
             inputs.append({"txid": utxo["txid"], "vout": utxo["vout"]})
             outputs[self.nodes[2].getnewaddress()] = utxo["amount"] - Decimal('10')
             raw_tx = self.nodes[0].createrawtransaction(inputs, outputs)
+            # The split marker must close the transaction while the rules
+            # are active; the template output is valid at every height, so
+            # the raw flow appends it unconditionally
+            # (test_framework.split_marker).
             txns_to_send.append(
-                self.nodes[0].signrawtransactionwithwallet(raw_tx))
+                self.nodes[0].signrawtransactionwithwallet(append_split_marker(raw_tx)))
 
         # Have node 1 (miner) send the transactions
         self.nodes[1].sendrawtransaction(
@@ -198,8 +232,11 @@ class WalletTest(BitcoinTestFramework):
         self.sync_all(self.nodes[0:3])
 
         assert_equal(self.nodes[0].getbalance(), 0)
-        burned_fees = Decimal('0.000225')
-        assert_equal(self.nodes[2].getbalance(), 2 * SUBSIDY - Decimal('20') - burned_fees)
+        # node2 received 210 gross from the sends whose fees are counted in
+        # burned_fees and paid the two 10 Lotus raw-spend fees to the
+        # miner; the same coinbase fee credit applies.
+        assert_equal(self.nodes[2].getbalance(),
+                     2 * SUBSIDY - Decimal('20') - burned_fees + coinbase_fees)
 
         # Verify that a spent output cannot be locked anymore
         spent_0 = {"txid": node0utxos[0]["txid"],
@@ -272,6 +309,10 @@ class WalletTest(BitcoinTestFramework):
 
         rawTx = self.nodes[1].createrawtransaction(inputs, outputs).replace(
             "c0833842", "00000000")  # replace 1111 with 0.0 (int32)
+        # The split marker must close the transaction while the rules are
+        # active; the template output is valid at every height, so the raw
+        # flow appends it unconditionally (test_framework.split_marker).
+        rawTx = append_split_marker(rawTx)
         signed_raw_tx = self.nodes[1].signrawtransactionwithwallet(rawTx)
         decoded_raw_tx = self.nodes[1].decoderawtransaction(
             signed_raw_tx['hex'])
@@ -532,7 +573,8 @@ class WalletTest(BitcoinTestFramework):
         # Split into two chains
         rawtx = self.nodes[0].createrawtransaction([{"txid": singletxid, "vout": 0}], {
                                                    chain_addrs[0]: node0_balance / 2 - Decimal('1'), chain_addrs[1]: node0_balance / 2 - Decimal('1')})
-        signedtx = self.nodes[0].signrawtransactionwithwallet(rawtx)
+        signedtx = self.nodes[0].signrawtransactionwithwallet(
+            append_split_marker(rawtx))
         singletxid = self.nodes[0].sendrawtransaction(
             hexstring=signedtx["hex"], maxfeerate=0)
         self.nodes[0].generate(1)
@@ -607,8 +649,10 @@ class WalletTest(BitcoinTestFramework):
         txid = self.nodes[0].sendtoaddress(destination, 0.123)
         tx = self.nodes[0].decoderawtransaction(
             self.nodes[0].gettransaction(txid)['hex'])
+        # The split marker output (while the rules are active) is not a
+        # change output; walk the money outputs only.
         output_addresses = [vout['scriptPubKey']['addresses'][0]
-                            for vout in tx["vout"]]
+                            for vout in money_vouts(tx)]
         assert len(output_addresses) > 1
         for address in output_addresses:
             ischange = self.nodes[0].getaddressinfo(address)['ischange']

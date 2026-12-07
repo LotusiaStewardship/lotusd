@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from test_framework.address import ADDRESS_ECREG_UNSPENDABLE as ADDRESS_WATCHONLY
 from test_framework.blocktools import SUBSIDY
+from test_framework.split_marker import append_split_marker, money_vouts
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -36,7 +37,10 @@ def create_transactions(node, address, amt, fees):
         if ins_total > amt + fee:
             outputs[node.getrawchangeaddress()] = ins_total - amt - fee
         raw_tx = node.createrawtransaction(inputs, outputs, 0)
-        raw_tx = node.signrawtransactionwithwallet(raw_tx)
+        # The split marker must close the transaction while the rules are
+        # active; the template output is valid at every height, so the raw
+        # flow appends it unconditionally (test_framework.split_marker).
+        raw_tx = node.signrawtransactionwithwallet(append_split_marker(raw_tx))
         assert_equal(raw_tx['complete'], True)
         txs.append(raw_tx)
 
@@ -292,9 +296,11 @@ class WalletTest(BitcoinTestFramework):
         )
         tx_replace = self.nodes[0].signrawtransactionwithwallet(tx_replace)[
             'hex']
-        # Total balance is given by the sum of outputs of the tx
+        # Total balance is given by the sum of the money outputs of the tx
+        # (the split marker output, when the rules are active, is never a
+        # coin and does not belong to the wallet's balance).
         total_amount = sum(
-            [o['value'] for o in self.nodes[0].decoderawtransaction(tx_replace)['vout']])
+            [o['value'] for o in money_vouts(self.nodes[0].decoderawtransaction(tx_replace))])
         self.sync_all()
         self.nodes[1].sendrawtransaction(hexstring=tx_replace, maxfeerate=0)
 

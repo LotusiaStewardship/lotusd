@@ -12,6 +12,7 @@
 """
 from decimal import Decimal
 
+from test_framework.split_marker import append_split_marker
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -83,8 +84,11 @@ class AbandonConflictTest(BitcoinTestFramework):
 
         outputs[self.nodes[0].getnewaddress()] = Decimal('1499.998')
         outputs[self.nodes[1].getnewaddress()] = Decimal('500')
+        # The split marker must close the transaction while the rules are
+        # active; the template output is valid at every height, so the raw
+        # flow appends it unconditionally (test_framework.split_marker).
         signed = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs)))
         txAB1 = self.nodes[0].sendrawtransaction(signed["hex"])
 
         # Identify the 1499.9980 XPI output
@@ -100,7 +104,7 @@ class AbandonConflictTest(BitcoinTestFramework):
         outputs = {}
         outputs[self.nodes[0].getnewaddress()] = Decimal('2499.96')
         signed2 = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs)))
         txABC2 = self.nodes[0].sendrawtransaction(signed2["hex"])
 
         # Create a child tx spending ABC2
@@ -108,7 +112,7 @@ class AbandonConflictTest(BitcoinTestFramework):
         inputs = [{"txid": txABC2, "vout": 0}]
         outputs = {self.nodes[0].getnewaddress(): signed3_change}
         signed3 = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs)))
         # note tx is never directly referenced, only abandoned as a child of
         # the above
         self.nodes[0].sendrawtransaction(signed3["hex"])
@@ -194,7 +198,7 @@ class AbandonConflictTest(BitcoinTestFramework):
         outputs = {}
         outputs[self.nodes[1].getnewaddress()] = Decimal('999.99')
         tx = self.nodes[0].createrawtransaction(inputs, outputs)
-        signed = self.nodes[0].signrawtransactionwithwallet(tx)
+        signed = self.nodes[0].signrawtransactionwithwallet(append_split_marker(tx))
         self.nodes[1].sendrawtransaction(signed["hex"])
         self.nodes[1].generate(1)
 
