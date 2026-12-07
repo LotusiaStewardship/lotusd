@@ -39,10 +39,11 @@ const CScript OTHER_P2PKH =
     CScript() << OP_DUP << OP_HASH160 << std::vector<uint8_t>(20, 0x00)
               << OP_EQUALVERIFY << OP_CHECKSIG;
 
-// The stateless shape rules run in CheckTransactionCommon, and the gated
-// presence rule runs in ContextualCheckTransaction, which enforces
-// MIN_TX_SIZE. Pad the scriptSig so every transaction built here passes it,
-// and use a non-null prevout so the transaction is not a coinbase.
+// The every-height value checks run in CheckTransactionCommon, and the
+// gated shape rules (presence, position, value, the coinbase ban) run in
+// ContextualCheckTransaction, which enforces MIN_TX_SIZE. Pad the scriptSig
+// so every transaction built here passes it, and use a non-null prevout so
+// the transaction is not a coinbase.
 CMutableTransaction BuildTx(const std::vector<CTxOut> &vout) {
     CMutableTransaction mtx;
     mtx.vin.push_back(CTxIn(COutPoint(TxId(uint256S(
@@ -129,30 +130,58 @@ BOOST_AUTO_TEST_CASE(marker_is_never_a_coin) {
     BOOST_CHECK_EQUAL(coin.GetTxOut().nValue, 100 * SATOSHI);
 }
 
-BOOST_AUTO_TEST_CASE(marker_at_another_index_is_rejected) {
-    // First of two outputs: the marker script may only be the last output.
+BOOST_AUTO_TEST_CASE(marker_at_another_index_is_shape_gated) {
+    // First of two outputs: the marker script may only be the last output,
+    // but the shape rules activate at the gate. Below it the misplaced
+    // template output is just an ordinary output and every transaction-level
+    // check passes; from the gate the same transaction is rejected.
     CMutableTransaction mtx = BuildTx({MarkerOutput(), NormalOutput()});
     CTransaction tx{mtx};
 
     TxValidationState state;
-    BOOST_CHECK(!CheckRegularTransaction(tx, state));
-    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-split-marker");
+    BOOST_CHECK(CheckRegularTransaction(tx, state));
+
+    Consensus::Params params;
+    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+
+    TxValidationState state_pre;
+    BOOST_CHECK(ContextualCheckTransaction(params, tx, state_pre, 100, 0,
+                                           SPLIT_MARKER_GATE - 1));
+
+    TxValidationState state_post;
+    BOOST_CHECK(!ContextualCheckTransaction(params, tx, state_post, 101, 0,
+                                            SPLIT_MARKER_GATE));
+    BOOST_CHECK_EQUAL(state_post.GetRejectReason(),
+                      "bad-txns-split-marker");
 }
 
-BOOST_AUTO_TEST_CASE(two_markers_are_rejected) {
+BOOST_AUTO_TEST_CASE(two_markers_are_shape_gated) {
+    // Any marker script but the compliant last output is a shape violation
+    // from the gate: a second marker makes the first one misplaced, whatever
+    // order they come in.
     CMutableTransaction mtx =
         BuildTx({NormalOutput(), MarkerOutput(), MarkerOutput()});
     CTransaction tx{mtx};
-
-    TxValidationState state;
-    BOOST_CHECK(!CheckRegularTransaction(tx, state));
-    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-split-marker");
-
     CMutableTransaction double_marker = BuildTx({MarkerOutput(), MarkerOutput()});
     CTransaction tx2{double_marker};
-    TxValidationState state2;
-    BOOST_CHECK(!CheckRegularTransaction(tx2, state2));
-    BOOST_CHECK_EQUAL(state2.GetRejectReason(), "bad-txns-split-marker");
+
+    for (const CTransaction &shape_tx : {tx, tx2}) {
+        TxValidationState state;
+        BOOST_CHECK(CheckRegularTransaction(shape_tx, state));
+
+        Consensus::Params params;
+        params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+
+        TxValidationState state_pre;
+        BOOST_CHECK(ContextualCheckTransaction(params, shape_tx, state_pre,
+                                               100, 0, SPLIT_MARKER_GATE - 1));
+
+        TxValidationState state_post;
+        BOOST_CHECK(!ContextualCheckTransaction(params, shape_tx, state_post,
+                                                101, 0, SPLIT_MARKER_GATE));
+        BOOST_CHECK_EQUAL(state_post.GetRejectReason(),
+                          "bad-txns-split-marker");
+    }
 }
 
 BOOST_AUTO_TEST_CASE(negative_two_with_another_script_is_plain_negative) {
@@ -175,15 +204,16 @@ BOOST_AUTO_TEST_CASE(negative_two_with_another_script_is_plain_negative) {
 }
 
 BOOST_AUTO_TEST_CASE(minus_one_is_rejected) {
-    // CTxOut::SetNull() uses -1: a marker-shaped output with -1 is a
-    // malformed marker, and a plain output with -1 is a negative output.
+    // CTxOut::SetNull() uses -1: a marker-shaped output with -1 is not the
+    // marker template, so the every-height negative check names it, and a
+    // plain output with -1 is a negative output the same way.
     CMutableTransaction mtx =
         BuildTx({NormalOutput(), CTxOut(-SATOSHI, SplitMarkerScript())});
     CTransaction tx{mtx};
 
     TxValidationState state;
     BOOST_CHECK(!CheckRegularTransaction(tx, state));
-    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-split-marker");
+    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-vout-negative");
 
     CMutableTransaction plain = BuildTx({NormalOutput(), CTxOut(-SATOSHI, OTHER_P2PKH)});
     CTransaction tx2{plain};
@@ -193,20 +223,39 @@ BOOST_AUTO_TEST_CASE(minus_one_is_rejected) {
 }
 
 BOOST_AUTO_TEST_CASE(marker_script_with_another_value_is_rejected) {
-    CMutableTransaction mtx = BuildTx(
+    // A marker-script output with any value but exactly -2 is not the
+    // marker: negative wrong values trip the every-height negative check,
+    // and positive wrong values pass the transaction-level checks only to
+    // fail the gated shape rule.
+    CMutableTransaction negative = BuildTx(
         {NormalOutput(), CTxOut(SPLIT_MARKER_VALUE + SATOSHI, SplitMarkerScript())});
-    CTransaction tx{mtx};
-
-    TxValidationState state;
-    BOOST_CHECK(!CheckRegularTransaction(tx, state));
-    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-split-marker");
-
+    CTransaction tx{negative};
     CMutableTransaction deeper = BuildTx(
         {NormalOutput(), CTxOut(SPLIT_MARKER_VALUE - SATOSHI, SplitMarkerScript())});
     CTransaction tx2{deeper};
-    TxValidationState state2;
-    BOOST_CHECK(!CheckRegularTransaction(tx2, state2));
-    BOOST_CHECK_EQUAL(state2.GetRejectReason(), "bad-txns-split-marker");
+    CMutableTransaction positive = BuildTx(
+        {NormalOutput(), CTxOut(SPLIT_MARKER_VALUE + 1000 * SATOSHI, SplitMarkerScript())});
+    CTransaction tx3{positive};
+
+    for (const CTransaction &wrong_value : {tx, tx2}) {
+        TxValidationState state;
+        BOOST_CHECK(!CheckRegularTransaction(wrong_value, state));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-vout-negative");
+    }
+
+    // The positive squatter: accepted below the gate, rejected from it.
+    TxValidationState state;
+    BOOST_CHECK(CheckRegularTransaction(tx3, state));
+
+    Consensus::Params params;
+    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    TxValidationState state_pre;
+    BOOST_CHECK(ContextualCheckTransaction(params, tx3, state_pre, 100, 0,
+                                           SPLIT_MARKER_GATE - 1));
+    TxValidationState state_post;
+    BOOST_CHECK(!ContextualCheckTransaction(params, tx3, state_post, 101, 0,
+                                            SPLIT_MARKER_GATE));
+    BOOST_CHECK_EQUAL(state_post.GetRejectReason(), "bad-txns-split-marker");
 }
 
 BOOST_AUTO_TEST_CASE(marker_is_exempt_from_the_dust_test) {
@@ -266,6 +315,58 @@ BOOST_AUTO_TEST_CASE(coinbase_is_exempt_from_marker_presence) {
 
     TxValidationState state;
     BOOST_CHECK(ContextualCheckTransaction(params, coinbase, state, 101, 0,
+                                           SPLIT_MARKER_GATE));
+}
+
+BOOST_AUTO_TEST_CASE(coinbase_never_carries_the_marker_script) {
+    // The coinbase ban activates with the gate: below it a coinbase carrying
+    // the template output is just a coinbase with an ordinary output, and
+    // from the gate the marker script anywhere in a coinbase — compliant
+    // trailing form, wrong position, any value — is rejected outright.
+    Consensus::Params params;
+    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+
+    const std::vector<std::vector<CTxOut>> shapes{
+        {NormalOutput(), MarkerOutput()},                 // trailing form
+        {MarkerOutput(), NormalOutput()},                 // misplaced
+        {CTxOut(50 * SATOSHI, SplitMarkerScript())},      // positive value
+    };
+    for (const auto &vout : shapes) {
+        CMutableTransaction cb = BuildCoinbaseTx(vout);
+        CTransaction coinbase{cb};
+
+        TxValidationState state_pre;
+        BOOST_CHECK(ContextualCheckTransaction(params, coinbase, state_pre,
+                                               100, 0, SPLIT_MARKER_GATE - 1));
+
+        TxValidationState state_post;
+        BOOST_CHECK(!ContextualCheckTransaction(params, coinbase, state_post,
+                                                101, 0, SPLIT_MARKER_GATE));
+        BOOST_CHECK_EQUAL(state_post.GetRejectReason(),
+                          "bad-txns-split-marker");
+    }
+}
+
+BOOST_AUTO_TEST_CASE(marker_only_tx_is_accepted) {
+    // A transaction whose only output is the marker sums to zero and is a
+    // valid transaction at the transaction level, below the gate and from
+    // it: the marker output is excluded from the value sum, so nothing
+    // throws and nothing is out of range.
+    CMutableTransaction marker_only = BuildTx({MarkerOutput()});
+    CTransaction tx{marker_only};
+
+    TxValidationState state;
+    BOOST_CHECK(CheckRegularTransaction(tx, state));
+    BOOST_CHECK_EQUAL(tx.GetValueOut(), Amount::zero());
+
+    Consensus::Params params;
+    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+
+    TxValidationState state_pre;
+    BOOST_CHECK(ContextualCheckTransaction(params, tx, state_pre, 100, 0,
+                                           SPLIT_MARKER_GATE - 1));
+    TxValidationState state_post;
+    BOOST_CHECK(ContextualCheckTransaction(params, tx, state_post, 101, 0,
                                            SPLIT_MARKER_GATE));
 }
 

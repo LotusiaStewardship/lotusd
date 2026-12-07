@@ -11,10 +11,13 @@
  * The split marker (ADR 004, rule 1).
  *
  * Every non-coinbase transaction ends with one fixed output carrying the
- * marker script and a value of -2 satoshis. The shape rules (the marker
- * script may appear only as the last output, with exactly this value, and no
- * other output may be negative) hold at every height, so signers can append
- * the marker without knowing the gate; only its presence is gated.
+ * marker script and a value of -2 satoshis. Only the marker's presence is
+ * what wallets append without knowing the gate; the shape rules (the marker
+ * script may appear only as the last output, with exactly this value, and
+ * the coinbase may not carry the script at all) activate at the gate in
+ * ContextualCheckTransaction, while the every-height checks in
+ * CheckTransactionCommon merely exclude the template output from the value
+ * sum and keep every other negative value rejected.
  *
  * The marker is excluded from value sums and is never a coin. The value is
  * -2 and not -1 because CTxOut::SetNull() uses -1.
