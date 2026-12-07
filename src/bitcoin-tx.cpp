@@ -666,8 +666,9 @@ static bool findSigHashFlags(SigHashType &sigHashType,
 
 static void MutateTxAddSplitMarker(CMutableTransaction &tx) {
     // The split marker (ADR 004, rule 1): the marker script with exactly -2
-    // satoshis, appended as the last output. The shape rules hold at every
-    // height, so the output is valid before the gate too.
+    // satoshis, appended as the last output. The output is valid at every
+    // height: below the gate the shape rules are inactive, and from the
+    // gate this is the required form.
     tx.vout.push_back(CTxOut(SPLIT_MARKER_VALUE, SplitMarkerScript()));
 }
 
