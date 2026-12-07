@@ -10,8 +10,9 @@ what the node would refuse:
 
 - Wallet sends (sendtoaddress/sendmany), fundrawtransaction and
   walletcreatefundedpsbt append the split marker after every other output,
-  including change. The shape rules hold at every height, so the wallet
-  appends the marker without knowing the gate; only its presence is gated.
+  including change. The wallet's append rides the same gate as the anchor;
+  only its presence is gated, and the marker rules themselves activate at
+  that gate.
 - signrawtransactionwithwallet, signrawtransactionwithkey,
   walletprocesspsbt and lotus-tx sign with the chain anchor and refuse
   SIGHASH_NONE / SIGHASH_SINGLE with an error naming the rule; lotus-tx
@@ -407,9 +408,10 @@ class ChainAnchorSigningSurfacesTest(BitcoinTestFramework):
         psbt = node.walletcreatefundedpsbt([], {dest: 2})
         decoded_psbt = node.decodepsbt(psbt["psbt"])
         self.assert_marker_last(decoded_psbt["tx"])
-        # The marker output carries -2 satoshis, which is outside the money
-        # range, so decodepsbt gracefully omits the fee rather than
-        # reporting a nonsense sum (or crashing).
+        # decodepsbt renders the marker output's -2 as outside the money
+        # range and gracefully omits the fee rather than reporting a
+        # nonsense sum (or crashing). analyzepsbt is the surface that
+        # computes the exact fee, checked right below.
         assert "fee" not in decoded_psbt
         assert_equal(len(decoded_psbt["outputs"]),
                      len(decoded_psbt["tx"]["vout"]))
@@ -421,6 +423,17 @@ class ChainAnchorSigningSurfacesTest(BitcoinTestFramework):
         assert_equal(finalized["complete"], True)
         txid = node.sendrawtransaction(finalized["hex"])
         assert txid in self.mined_txids(node, 1, dest)
+
+        self.log.info("Post-gate: analyzepsbt treats a marker PSBT as "
+                      "valid with the exact fee")
+        # A complete wallet PSBT carrying the marker: the analysis must not
+        # turn the -2 output into an invalid amount, and the fee it reports
+        # is the funded fee to the satoshi.
+        analysis = node.analyzepsbt(processed["psbt"])
+        assert "invalid" not in analysis, analysis
+        assert_equal(analysis["next"], "extractor")
+        assert all(part["has_utxo"] for part in analysis["inputs"])
+        assert_equal(Decimal(str(analysis["fee"])), Decimal(str(psbt["fee"])))
 
     # ------------------------------------------------------------------
     # Post-gate: every signing surface, accepted and mined
