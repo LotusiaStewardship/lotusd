@@ -76,7 +76,7 @@ def is_marker_output(out):
             and out["scriptPubKey"]["hex"] == MARKER_SCRIPT_HEX)
 
 
-class Adr004SigningSurfacesTest(BitcoinTestFramework):
+class ChainAnchorSigningSurfacesTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
         self.setup_clean_chain = True
@@ -816,4 +816,4 @@ class Adr004SigningSurfacesTest(BitcoinTestFramework):
 
 
 if __name__ == '__main__':
-    Adr004SigningSurfacesTest().main()
+    ChainAnchorSigningSurfacesTest().main()

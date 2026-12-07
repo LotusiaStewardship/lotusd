@@ -66,7 +66,7 @@ static void SetupBitcoinTxArgs(ArgsManager &argsman) {
         "-chainanchor=<hash>",
         "Chain anchor block hash committed by signatures added with the "
         "sign command (default: none). Use this chain's own block hash at "
-        "the anchor height once the split marker gate activates (ADR 004). "
+        "the anchor height once the split marker gate activates. "
         "Accepts 64-character hexadecimal.",
         ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     SetupChainParamsBaseOptions(argsman);
@@ -97,7 +97,7 @@ static void SetupBitcoinTxArgs(ArgsManager &argsman) {
                    ArgsManager::ALLOW_ANY, OptionsCategory::COMMANDS);
     argsman.AddArg(
         "splitmarker",
-        "Add the ADR 004 split marker output to TX as its last output: the "
+        "Add the split marker output to TX as its last output: the "
         "marker script with a value of -2 satoshis. Once the split marker "
         "gate activates, every non-coinbase transaction must end with it.",
         ArgsManager::ALLOW_ANY, OptionsCategory::COMMANDS);
@@ -114,8 +114,9 @@ static void SetupBitcoinTxArgs(ArgsManager &argsman) {
                    "privatekeys=JSON object. "
                    "Signatures commit the fork id given by -forkid and, when "
                    "-chainanchor is given, this chain's anchor block; under "
-                   "-chainanchor, SIGHASH_NONE and SIGHASH_SINGLE are refused "
-                   "(ADR 004). "
+                   "-chainanchor, SIGHASH_NONE and SIGHASH_SINGLE are "
+                   "refused by the chain anchor rule: signatures must use "
+                   "SIGHASH_ALL while the split marker rules are active. "
                    "See signrawtransactionwithkey docs for format of sighash "
                    "flags, JSON objects.",
                    ArgsManager::ALLOW_ANY, OptionsCategory::COMMANDS);

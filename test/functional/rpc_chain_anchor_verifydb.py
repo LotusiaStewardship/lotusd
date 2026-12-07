@@ -44,7 +44,7 @@ DISCONNECT_FAILURE_STRINGS = [
 ]
 
 
-class Adr004VerifyDbTest(BitcoinTestFramework):
+class ChainAnchorVerifyDbTest(BitcoinTestFramework):
 
     def set_test_params(self):
         self.num_nodes = 1
@@ -129,4 +129,4 @@ class Adr004VerifyDbTest(BitcoinTestFramework):
 
 
 if __name__ == '__main__':
-    Adr004VerifyDbTest().main()
+    ChainAnchorVerifyDbTest().main()
