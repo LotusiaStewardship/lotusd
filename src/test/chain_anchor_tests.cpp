@@ -29,6 +29,7 @@
 #include <script/script_flags.h>
 #include <script/sighashtype.h>
 #include <sync.h>
+#include <test/data/split-marker-chain-anchor-vectors.json.h>
 #include <test/util/setup_common.h>
 #include <uint256.h>
 #include <validation.h>
@@ -132,6 +133,25 @@ BOOST_AUTO_TEST_CASE(anchor_storage_roundtrip) {
     AnchorScope unset(uint256(), false);
     BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
     BOOST_CHECK(!IsChainAnchorRuleActive());
+}
+
+BOOST_AUTO_TEST_CASE(vendored_vector_file_is_pinned) {
+    // The vendored conformance vectors (ADR 004, rules 2 and 3) are a
+    // verbatim copy of the canonical file,
+    // docs/conformance/split-marker-chain-anchor-vectors.json, which lives
+    // in the private decision monorepo this tree cannot read. The SHA-256
+    // below is the agreement between the two: the same hash is pinned at
+    // test time by every public consumer (xpi-ts, bitcoinsuite,
+    // lotus-test-suite), so each surface proves it carries the same bytes
+    // without reaching the monorepo.
+    CSHA256 sha;
+    sha.Write(json_tests::split_marker_chain_anchor_vectors,
+              sizeof(json_tests::split_marker_chain_anchor_vectors));
+    uint256 pinned;
+    sha.Finalize(pinned.begin());
+    BOOST_CHECK_EQUAL(
+        pinned.GetHex(),
+        "ed230402df4ea48cbda891b64ce7c98a77cff8f01f66e44330a03469d848b575");
 }
 
 BOOST_AUTO_TEST_CASE(digest_vectors_bip143) {
