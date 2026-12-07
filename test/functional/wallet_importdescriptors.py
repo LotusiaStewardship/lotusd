@@ -19,6 +19,11 @@ from decimal import Decimal
 
 from test_framework.address import key_to_p2pkh
 from test_framework.descriptors import descsum_create
+from test_framework.split_marker import (
+    append_split_marker,
+    append_split_marker_to_psbt,
+    split_marker_active,
+)
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -308,7 +313,10 @@ class ImportDescriptorsTest(BitcoinTestFramework):
         self.sync_blocks()
         tx = wpriv.createrawtransaction([{"txid": txid, "vout": 0}], {
                                         w0.getnewaddress(): Decimal('259.9')})
-        signed_tx = wpriv.signrawtransactionwithwallet(tx)
+        # The split marker must close the transaction while the rules are
+        # active; the template output is valid at every height, so the raw
+        # flow appends it unconditionally (test_framework.split_marker).
+        signed_tx = wpriv.signrawtransactionwithwallet(append_split_marker(tx))
         w1.sendrawtransaction(signed_tx['hex'])
 
         # Make sure that we can use import and use multisig as addresses
@@ -466,12 +474,36 @@ class ImportDescriptorsTest(BitcoinTestFramework):
 
         rawtx = self.nodes[1].createrawtransaction(
             [{'txid': txid, 'vout': vout}], {w0.getnewaddress(): 9.999})
-        tx_signed_1 = wmulti_priv1.signrawtransactionwithwallet(rawtx)
-        assert_equal(tx_signed_1['complete'], False)
-        tx_signed_2 = wmulti_priv2.signrawtransactionwithwallet(
-            tx_signed_1['hex'])
-        assert_equal(tx_signed_2['complete'], True)
-        self.nodes[1].sendrawtransaction(tx_signed_2['hex'])
+        # The split marker must close the transaction while the rules are
+        # active and it must be covered by the signatures. While the rules
+        # are active, signrawtransactionwithwallet rebuilds a multisig
+        # scriptSig from the signing wallet's own keys on every call, so
+        # the two-party raw flow cannot merge its two signatures; the
+        # intent (both wallets sign for the imported multisig and the
+        # spend is mined) rides the PSBT path there, with the marker
+        # inside the PSBT before any input is signed
+        # (test_framework.split_marker). The pre-gate regime keeps the
+        # raw flow, with the marker template appended (valid at every
+        # height).
+        if split_marker_active(self.nodes[1]):
+            psbt = self.nodes[1].createpsbt(
+                [{'txid': txid, 'vout': vout}], {w0.getnewaddress(): 9.999})
+            psbt = append_split_marker_to_psbt(psbt)
+            partial = wmulti_priv1.walletprocesspsbt(psbt)
+            assert_equal(partial['complete'], False)
+            complete = wmulti_priv2.walletprocesspsbt(partial['psbt'])
+            assert_equal(complete['complete'], True)
+            finalized = self.nodes[1].finalizepsbt(complete['psbt'])
+            assert_equal(finalized['complete'], True)
+            self.nodes[1].sendrawtransaction(finalized['hex'])
+        else:
+            tx_signed_1 = wmulti_priv1.signrawtransactionwithwallet(
+                append_split_marker(rawtx))
+            assert_equal(tx_signed_1['complete'], False)
+            tx_signed_2 = wmulti_priv2.signrawtransactionwithwallet(
+                tx_signed_1['hex'])
+            assert_equal(tx_signed_2['complete'], True)
+            self.nodes[1].sendrawtransaction(tx_signed_2['hex'])
 
         self.log.info("Combo descriptors cannot be active")
         self.test_importdesc({"desc": descsum_create("combo(tpubDCJtdt5dgJpdhW4MtaVYDhG4T4tF6jcLR1PxL43q9pq1mxvXgMS9Mzw1HnXG15vxUGQJMMSqCQHMTy3F1eW5VkgVroWzchsPD5BUojrcWs8/*)"),

@@ -7,6 +7,7 @@
 import os
 import shutil
 
+from test_framework.split_marker import is_marker_vout
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -149,6 +150,10 @@ class WalletHDTest(BitcoinTestFramework):
         txid = self.nodes[1].sendtoaddress(self.nodes[0].getnewaddress(), 100)
         outs = self.nodes[1].decoderawtransaction(
             self.nodes[1].gettransaction(txid)['hex'])['vout']
+        # While the split marker rules are active the send also carries the
+        # marker output: it is not a wallet address and has no hdkeypath,
+        # so inspect the money outputs only.
+        outs = [out for out in outs if not is_marker_vout(out)]
         keypath = ""
         for out in outs:
             if out['value'] != 100:

@@ -17,6 +17,7 @@ import os
 import shutil
 from decimal import Decimal
 
+from test_framework.split_marker import append_split_marker
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
 
@@ -64,9 +65,9 @@ class ReorgsRestoreTest(BitcoinTestFramework):
         outputs_1[self.nodes[0].getnewaddress()] = Decimal('99.998')
         outputs_2[self.nodes[0].getnewaddress()] = Decimal('99.998')
         conflicted = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs_1))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs_1)))
         conflicting = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs_2))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs_2)))
 
         conflicted_txid = self.nodes[0].sendrawtransaction(conflicted["hex"])
         self.nodes[0].generate(1)
