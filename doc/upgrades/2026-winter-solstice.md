@@ -233,12 +233,16 @@ invalid (`bad-txns-split-marker-missing`).
 
 ### For Node Operators
 
-1. Upgrade to **12.2.0** before the activation for your network:
-   testnet December 9, 2026 20:50 UTC, mainnet December 21, 2026
-   20:50 UTC.
-2. Restart before the instant. A pre-12.2.0 node accepts blocks the new
-   rules reject and rejects the transactions new wallets produce; after
-   the instant it forks off.
+1. Upgrade to **12.2.0** as soon as it publishes (by December 12, 2026)
+   rather than waiting for the activation instant. Wallets append the
+   marker before the gate and a 12.2.0 miner may include marker-carrying
+   transactions from release day onward, so a pre-12.2.0 node can be
+   forked off before the activation: testnet December 9, 2026 20:50 UTC,
+   mainnet December 21, 2026 20:50 UTC.
+2. Restart on the new release. A pre-12.2.0 node accepts blocks the new
+   rules reject and rejects the transactions new wallets produce; from
+   the instant it forks off, and earlier still if a marker-carrying
+   block is mined first.
 3. If using activation overrides in testing environments, review
    `-splitmarkeractivationtime` alongside
    `-secondkingsactivationtime` and `-firstchroniclesactivationtime`.
@@ -271,8 +275,10 @@ invalid (`bad-txns-split-marker-missing`).
 
 - **12.2.0** - Winter Solstice 2026 (2nd Kings): split marker, chain
   anchor, sighash refusal
+- **12.1.0** - 2nd Kings preparation: the chain fork id
+  (`CHAIN_FORK_ID`) committed by every signature from the gate
 - **12.0.0** - Winter Solstice 2026 (2nd Kings): epoch activation, miner
-  fund, chain-specific replay protection
+  fund, replay-protection scheduling
 - **11.4.13** - Summer Solstice 2026 (1st Kings)
 - **10.4.9** - Winter Solstice 2025 (2nd Samuel)
 
