@@ -408,11 +408,12 @@ class ChainAnchorSigningSurfacesTest(BitcoinTestFramework):
         psbt = node.walletcreatefundedpsbt([], {dest: 2})
         decoded_psbt = node.decodepsbt(psbt["psbt"])
         self.assert_marker_last(decoded_psbt["tx"])
-        # decodepsbt renders the marker output's -2 as outside the money
-        # range and gracefully omits the fee rather than reporting a
-        # nonsense sum (or crashing). analyzepsbt is the surface that
-        # computes the exact fee, checked right below.
-        assert "fee" not in decoded_psbt
+        # decodepsbt excludes the marker output from the fee sum like
+        # every other value sum (its -2 is outside the money range), so a
+        # marker PSBT reports its fee exactly, to the satoshi the funding
+        # surface chose, instead of omitting it.
+        assert_equal(Decimal(str(decoded_psbt["fee"])),
+                     Decimal(str(psbt["fee"])))
         assert_equal(len(decoded_psbt["outputs"]),
                      len(decoded_psbt["tx"]["vout"]))
         # Change lands before the marker.
