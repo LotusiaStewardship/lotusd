@@ -5,16 +5,24 @@
 """Test the split marker rules (ADR 004, rule 1).
 
 Every non-coinbase transaction must end with one fixed output: the marker
-script, value -2 satoshis. The shape rules (marker only as the last output,
-with exactly that value, no other negative output) hold at every height, so
-they are checked before and after the gate here. Only the marker's presence
-is gated, and it is checked on both sides of the gate. The marker is
-excluded from value sums and is never a coin.
+script, value -2 satoshis. The marker is excluded from value sums and is
+never a coin. Only the marker's presence and its shape are gated: below the
+gate a transaction may carry the marker template in any position with any
+value and it is just an ordinary output (the anti-stall scenario below),
+while from the gate the marker script may appear only as the last output
+with exactly that value, and the coinbase may not carry the script at all.
+The every-height rules (no other negative output, the template excluded
+from the sums) are checked before and after the gate here.
 """
 
 from decimal import Decimal
 
 from test_framework.address import key_to_p2pkh, script_to_p2sh
+from test_framework.blocktools import (
+    create_block,
+    create_coinbase,
+    prepare_block,
+)
 from test_framework.key import ECKey
 from test_framework.messages import (
     COIN,
@@ -260,6 +268,224 @@ class SplitMarkerTest(BitcoinTestFramework):
             "rejected with bad-txns-oversize")
         return oversize_hex
 
+    # CCoinsViewCache-sized constants matching src/rpc/blockchain.cpp's
+    # PER_UTXO_OVERHEAD: sizeof(COutPoint) + sizeof(uint32_t) + sizeof(bool).
+    PER_UTXO_OVERHEAD = 36 + 4 + 1
+
+    def squatted_marker_pre_gate_no_stall(self):
+        """A squatted marker output — the marker script with a positive
+        value at a non-last position — is an ordinary coin. Mine one below
+        the gate, cross the gate, and connect past it: the chain must not
+        stall, the squatted coin must stay in the UTXO set with its exact
+        value in every sum, and a spend attempt must reach the signature
+        rather than a missing coin. A skip that matched the marker script
+        alone would vanish the squatted coin from GetValueOut, AddCoin and
+        the UTXO-set arithmetic, and this scenario would fail at the fee,
+        the coin lookup and the UTXO-set delta."""
+        node = self.nodes[0]
+        change_addr = node.getnewaddress()
+        change_script = bytes.fromhex(
+            node.getaddressinfo(change_addr)["scriptPubKey"])
+        squat_value = 5000
+
+        # Fund a dedicated coin so the squatted transaction's arithmetic
+        # is exact.
+        fund_addr = node.getnewaddress()
+        fund_txid = node.sendtoaddress(fund_addr, 1)
+        fund_block = node.generatetoaddress(1, change_addr)[0]
+        fund_script = node.getaddressinfo(fund_addr)["scriptPubKey"]
+        funded = node.getrawtransaction(fund_txid, True, fund_block)
+        utxo = next(out for out in funded["vout"]
+                    if out["scriptPubKey"]["hex"] == fund_script)
+        amount = int(Decimal(str(utxo["value"])) * COIN)
+
+        squat_tx = CTransaction()
+        squat_tx.vin.append(
+            CTxIn(COutPoint(int(fund_txid, 16), utxo["n"]), b""))
+        squat_tx.vout.extend([
+            CTxOut(squat_value, MARKER_SCRIPT),
+            CTxOut(amount - squat_value - FEE, change_script),
+        ])
+        signed = node.signrawtransactionwithwallet(ToHex(squat_tx))
+        assert signed["complete"]
+        result = node.testmempoolaccept([signed["hex"]])[0]
+        assert_equal(result["allowed"], True)
+        # GetValueOut sums the squatted output: the fee is exactly FEE. A
+        # script-only skip would report FEE + squat_value here.
+        assert_equal(Decimal(result["fees"]["base"]), Decimal(FEE) / COIN)
+        squat_txid = node.sendrawtransaction(signed["hex"])
+        block_hash = node.generatetoaddress(1, change_addr)[0]
+        assert squat_txid in node.getblock(block_hash)["tx"]
+        # AddCoin added it: the squatted output sits at its outpoint with
+        # its exact value. A script-only skip would leave gettxout empty.
+        squat_out = node.gettxout(squat_txid, 0)
+        assert squat_out is not None
+        assert_equal(Decimal(str(squat_out["value"])) * COIN, squat_value)
+
+        total_before = node.gettxoutsetinfo()["total_amount"]
+
+        # Cross the gate; the chain connects past the squatted coin.
+        for n in self.nodes:
+            n.setmocktime(ACTIVATION_TIME)
+        cross_hashes = node.generatetoaddress(12, change_addr)
+        assert node.getblockchaininfo()["mediantime"] >= ACTIVATION_TIME
+
+        coinbase_total = Decimal(0)
+        for cross_hash in cross_hashes:
+            coinbase = node.getrawtransaction(
+                node.getblock(cross_hash)["tx"][0], True, cross_hash)
+            coinbase_total += sum(
+                Decimal(str(out["value"])) for out in coinbase["vout"])
+        total_after = node.gettxoutsetinfo()["total_amount"]
+        # The UTXO set moved by the coinbases alone: the squatted value is
+        # still in the set, unmoved by 2 satoshis in either direction.
+        assert_equal(total_after, total_before + coinbase_total)
+
+        # The squatted coin is still there post-gate.
+        assert node.gettxout(squat_txid, 0) is not None
+
+        # A spend of the squatted coin reaches script execution and fails
+        # on the unknown key (the marker payload is a hash of a chain
+        # string, not of any pubkey): the coin is present and its value
+        # summed exactly, so the refusal is never a missing input. The
+        # scriptSig pads the attempt past the minimum transaction size and
+        # shapes it like a real signature attempt.
+        spend = CTransaction()
+        spend.vin.append(CTxIn(
+            COutPoint(int(squat_txid, 16), 0),
+            CScript([b"\x00" * 64, b"\x00" * 71, b"\x00" * 33])))
+        spend.vout.append(CTxOut(MARKER_VALUE, MARKER_SCRIPT))
+        result = node.testmempoolaccept([ToHex(spend)])[0]
+        assert_equal(result["allowed"], False)
+        assert "missingorspent" not in result["reject-reason"], \
+            result["reject-reason"]
+        assert "mandatory-script-verify-flag-failed" in \
+            result["reject-reason"], result["reject-reason"]
+
+        # Balance arithmetic: the spendable balance is exactly the listed
+        # unspent coins — neither the unsolvable squatted coin nor any
+        # marker output leaks into it.
+        assert_equal(
+            node.getbalance(),
+            sum(unspent["amount"] for unspent in node.listunspent()))
+        assert node.getbalance() > 0
+
+        return squat_txid, squat_value
+
+    def coinbase_marker_forbidden(self):
+        """From the gate the coinbase may not carry the marker script
+        anywhere, in any position and with any value: submit a hand-built
+        block whose coinbase ends with the compliant marker output and read
+        the shape refusal."""
+        node = self.nodes[0]
+        best_hash = node.getbestblockhash()
+        block_time = node.getblockheader(best_hash)["time"]
+        height = node.getblockcount() + 1
+        coinbase = create_coinbase(height)
+        coinbase.vout.append(CTxOut(MARKER_VALUE, MARKER_SCRIPT))
+        coinbase.rehash()
+        block = create_block(int(best_hash, 16), coinbase, height,
+                             block_time + 1)
+        prepare_block(block)
+        assert_equal(node.submitblock(ToHex(block)), "bad-txns-split-marker")
+
+    def marker_only_tx_accepted(self):
+        """A transaction whose only output is the marker (value sum zero)
+        is accepted and mined from the gate."""
+        node = self.nodes[0]
+        fund_addr = node.getnewaddress()
+        fund_txid = node.sendtoaddress(fund_addr, Decimal("0.001"))
+        fund_block = node.generatetoaddress(1, node.getnewaddress())[0]
+        fund_script = node.getaddressinfo(fund_addr)["scriptPubKey"]
+        funded = node.getrawtransaction(fund_txid, True, fund_block)
+        utxo = next(out for out in funded["vout"]
+                    if out["scriptPubKey"]["hex"] == fund_script)
+        amount = int(Decimal(str(utxo["value"])) * COIN)
+
+        marker_only = self.build_and_sign(
+            {"txid": fund_txid, "vout": utxo["n"]},
+            [CTxOut(MARKER_VALUE, MARKER_SCRIPT)])
+        result = node.testmempoolaccept([marker_only])[0]
+        assert_equal(result["allowed"], True)
+        # The marker output is excluded from the value sum, so the whole
+        # input is the fee.
+        assert_equal(Decimal(result["fees"]["base"]), Decimal(amount) / COIN)
+        txid = node.sendrawtransaction(marker_only)
+        block_hash = node.generatetoaddress(1, node.getnewaddress())[0]
+        assert txid in node.getblock(block_hash)["tx"]
+        # The marker never becomes a coin.
+        assert node.gettxout(txid, 0) is None
+
+    def getblockstats_marker_aware(self):
+        """A post-gate block's statistics equal the marker-excluded values:
+        total_out, the fee stats and utxo_size_inc never see the -2
+        output."""
+        node = self.nodes[0]
+        fund_addr = node.getnewaddress()
+        fund_txid = node.sendtoaddress(fund_addr, Decimal("0.01"))
+        fund_block = node.generatetoaddress(1, node.getnewaddress())[0]
+        fund_script = node.getaddressinfo(fund_addr)["scriptPubKey"]
+        funded = node.getrawtransaction(fund_txid, True, fund_block)
+        utxo = next(out for out in funded["vout"]
+                    if out["scriptPubKey"]["hex"] == fund_script)
+        in_amount = int(Decimal(str(utxo["value"])) * COIN)
+        out_amount = in_amount - FEE
+
+        spend_tx = CTransaction()
+        spend_tx.vin.append(
+            CTxIn(COutPoint(int(fund_txid, 16), utxo["n"]), b""))
+        spend_tx.vout.extend([
+            CTxOut(out_amount, bytes.fromhex(fund_script)),
+            CTxOut(MARKER_VALUE, MARKER_SCRIPT),
+        ])
+        spend_hex = node.signrawtransactionwithwallet(
+            ToHex(spend_tx))["hex"]
+        txid = node.sendrawtransaction(spend_hex)
+        block_hash = node.generateblock(
+            node.getnewaddress(), [spend_hex])["hash"]
+        assert txid in node.getblock(block_hash)["tx"]
+
+        stats = node.getblockstats(block_hash)
+        coinbase = node.getrawtransaction(
+            node.getblock(block_hash)["tx"][0], True, block_hash)
+        tx_size = len(bytes.fromhex(spend_hex))
+
+        def out_size(script_hex):
+            return (8 + 1 + len(script_hex) // 2
+                    + self.PER_UTXO_OVERHEAD)
+
+        # The spend replaces a coin of the same script (the funding output)
+        # with a recipient output of that same script; the marker output —
+        # also 34 serialized bytes — must contribute nothing.
+        expected_utxo_inc = sum(
+            out_size(out["scriptPubKey"]["hex"]) for out in coinbase["vout"])
+
+        # Amount fields render as XPI decimals; counts and sizes stay ints.
+        def xpi(sats):
+            return Decimal(sats) / COIN
+
+        assert_equal(stats["total_out"], xpi(out_amount))
+        assert_equal(stats["totalfee"], xpi(FEE))
+        assert_equal(stats["avgfee"], xpi(FEE))
+        assert_equal(stats["minfee"], xpi(FEE))
+        assert_equal(stats["maxfee"], xpi(FEE))
+        assert_equal(stats["medianfee"], xpi(FEE))
+        assert_equal(stats["ins"], 1)
+        # The raw output count includes the marker, but the value sums and
+        # the UTXO-set size delta do not.
+        assert_equal(stats["outs"], len(coinbase["vout"]) + 2)
+        assert_equal(stats["utxo_size_inc"], expected_utxo_inc)
+        assert_equal(stats["txs"], 2)
+        assert_equal(stats["total_size"], tx_size)
+        assert_equal(stats["avgtxsize"], tx_size)
+        assert_equal(stats["mintxsize"], tx_size)
+        assert_equal(stats["maxtxsize"], tx_size)
+        assert_equal(stats["mediantxsize"], tx_size)
+        assert_equal(stats["avgfeerate"], xpi(FEE // tx_size))
+        assert_equal(stats["minfeerate"], xpi(FEE // tx_size))
+        assert_equal(stats["maxfeerate"], xpi(FEE // tx_size))
+        assert_equal(stats["medianfeerate"], xpi(FEE // tx_size))
+
     def assert_oversize_postgate(self, node, oversize_hex):
         self.assert_reject(oversize_hex, "bad-txns-oversize")
         # The consensus limit is enforced on blocks too: the node refuses to
@@ -310,18 +536,27 @@ class SplitMarkerTest(BitcoinTestFramework):
         assert_equal(
             Decimal(result["fees"]["base"]), Decimal(FEE) / COIN)
 
-        self.log.info("Before the gate, a misplaced marker is rejected")
+        self.log.info("Before the gate, the shape rules are not active: a "
+                      "misplaced marker is accepted as an ordinary output")
+        addr_script = bytes.fromhex(
+            node.getaddressinfo(addr)["scriptPubKey"])
+        misplaced_amount = int(Decimal(utxos[1]["amount"]) * COIN)
         misplaced_hex = self.build_and_sign(utxos[1], [
             CTxOut(MARKER_VALUE, MARKER_SCRIPT),
             CTxOut(20000, OTHER_P2PKH),
+            CTxOut(misplaced_amount - 20000 - FEE, addr_script),
         ])
-        self.assert_reject(misplaced_hex, "bad-txns-split-marker")
+        result = node.testmempoolaccept([misplaced_hex])[0]
+        assert_equal(result["allowed"], True)
+        # The template output is excluded from the value sum below the gate
+        # too: the fee tallies as the inputs minus the ordinary outputs
+        # alone, with no contribution from -2.
+        assert_equal(
+            Decimal(result["fees"]["base"]), Decimal(FEE) / COIN)
 
-        self.log.info("Cross the gate")
-        for n in self.nodes:
-            n.setmocktime(ACTIVATION_TIME)
-        node.generatetoaddress(12, addr)
-        assert node.getblockchaininfo()["mediantime"] >= ACTIVATION_TIME
+        self.log.info("Cross the gate, carrying a squatted marker output "
+                      "across it without stalling")
+        squatted_txid, squatted_value = self.squatted_marker_pre_gate_no_stall()
 
         self.log.info("After the gate, a transaction without the marker "
                       "is rejected with bad-txns-split-marker-missing")
@@ -407,10 +642,32 @@ class SplitMarkerTest(BitcoinTestFramework):
             CTxOut(MARKER_VALUE, MARKER_SCRIPT),
         ]), "bad-txns-split-marker")
 
+        # A marker-script output with a wrong negative value is not the
+        # marker: the every-height negative check names it.
         self.assert_reject(self.build_and_sign(utxos[1], [
             CTxOut(20000, OTHER_P2PKH),
             CTxOut(MARKER_VALUE - 1, MARKER_SCRIPT),
+        ]), "bad-txns-vout-negative")
+
+        # A squatted output (marker script, positive value, misplaced) is
+        # rejected from the gate by the shape rule even with a compliant
+        # marker closing the transaction.
+        squatted_amount = int(Decimal(utxos[1]["amount"]) * COIN)
+        self.assert_reject(self.build_and_sign(utxos[1], [
+            CTxOut(20000, MARKER_SCRIPT),
+            CTxOut(squatted_amount - 20000 - FEE, addr_script),
+            CTxOut(MARKER_VALUE, MARKER_SCRIPT),
         ]), "bad-txns-split-marker")
+
+        self.log.info("The coinbase never carries the marker script")
+        self.coinbase_marker_forbidden()
+
+        self.log.info("A transaction with only the marker output is "
+                      "accepted and mined")
+        self.marker_only_tx_accepted()
+
+        self.log.info("Block statistics equal the marker-excluded values")
+        self.getblockstats_marker_aware()
 
         self.log.info("Wallet sends carry the marker, and the marker is "
                       "never listed as spendable")
@@ -442,11 +699,18 @@ class SplitMarkerTest(BitcoinTestFramework):
             assert Decimal(unspent["amount"]) > 0
 
         # ... and a scan of the whole UTXO set for the marker script finds
-        # nothing.
+        # only the squatted pre-gate coin — the scan is by script alone,
+        # and a marker-script output with a positive value is an ordinary
+        # coin by design. The marker template itself (the script with -2)
+        # never became a coin: its outpoints appear nowhere here.
         scan = node.scantxoutset("start", ["raw({})".format(MARKER_SCRIPT_HEX)])
         assert_equal(scan["success"], True)
-        assert_equal(scan["total_amount"], 0)
-        assert_equal(scan["unspents"], [])
+        assert_equal(scan["total_amount"],
+                     Decimal(squatted_value) / COIN)
+        assert_equal(len(scan["unspents"]), 1)
+        assert_equal(scan["unspents"][0]["txid"], squatted_txid)
+        assert_equal(Decimal(str(scan["unspents"][0]["amount"])) * COIN,
+                     squatted_value)
 
         # Sanity: the wallet is still fully spendable despite carrying
         # markers on every send.
