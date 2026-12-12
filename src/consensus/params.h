@@ -77,6 +77,13 @@ struct Params {
      * rule 1) */
     int splitMarkerActivationTime;
 
+    /** Height of the block whose hash anchors every signature while the
+     * chain-anchor rules (ADR 004, rule 2) are active. Mainnet anchors the
+     * split block at 1,428,771; testnet and regtest fall back to the genesis
+     * block (height 0), since that height does not exist there. The anchor
+     * hash is always read from this chain's block index, never compiled in. */
+    int chainAnchorHeight;
+
     /**
      * Don't warn about unknown BIP 9 activations below this height.
      * This prevents us from warning about the CSV and segwit activations.
