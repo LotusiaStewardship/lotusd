@@ -17,6 +17,7 @@
 #include <config.h>
 #include <consensus/activation.h>
 #include <consensus/merkle.h>
+#include <consensus/split_marker.h>
 #include <consensus/tx_check.h>
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
@@ -1530,6 +1531,13 @@ DisconnectResult ApplyBlockUndo(const CBlockUndo &blockUndo,
         // block itself exactly.
         for (size_t o = 0; o < tx.vout.size(); o++) {
             if (tx.vout[o].scriptPubKey.IsUnspendable()) {
+                continue;
+            }
+
+            // The split marker was never added by AddCoin (ADR 004, rule 1),
+            // so skip it here like an unspendable output rather than
+            // reporting the disconnect as unclean.
+            if (IsSplitMarkerOutput(tx.vout[o])) {
                 continue;
             }
 

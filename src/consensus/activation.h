@@ -59,4 +59,8 @@ bool IsFirstKingsEnabled(const Consensus::Params &params,
 bool IsSecondKingsEnabled(const Consensus::Params &params,
                           const CBlockIndex *pindexPrev);
 
+/** Check if the split marker rules (ADR 004, rule 1) have activated. */
+bool IsSplitMarkerEnabled(const Consensus::Params &params,
+                          const int64_t nMedianTimePast);
+
 #endif // BITCOIN_CONSENSUS_ACTIVATION_H

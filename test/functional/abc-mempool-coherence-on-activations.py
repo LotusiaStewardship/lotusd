@@ -54,6 +54,12 @@ from test_framework.util import assert_equal, assert_raises_rpc_error
 ACTIVATION_TIME = 2000000000
 EXTRA_ARG = "-replayprotectionactivationtime={}".format(ACTIVATION_TIME)
 
+# The split marker rules (ADR 004, rule 1) are another test's scope; pin
+# their activation past this test's mocktime ceiling.
+SPLIT_MARKER_OFF_TIME = 9999999999
+SPLIT_MARKER_ARG = "-splitmarkeractivationtime={}".format(
+    SPLIT_MARKER_OFF_TIME)
+
 # The chain-specific fork id committed once replay protection is active.
 # Must match CHAIN_FORK_ID in src/script/sighashtype.h.
 CHAIN_FORK_ID = 0x4C4F54
@@ -136,6 +142,7 @@ class MempoolCoherenceOnActivationsTest(BitcoinTestFramework):
         self.blocks = {}
         self.extra_args = [['-whitelist=noban@127.0.0.1',
                             EXTRA_ARG,
+                            SPLIT_MARKER_ARG,
                             '-acceptnonstdtxn=1']]
 
     def next_block(self, number):

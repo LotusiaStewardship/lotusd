@@ -128,6 +128,9 @@ public:
         consensus.secondKingsActivationTime = 1797886200;
         // 2027-06-21T14:10:00.000Z protocol upgrade
         consensus.firstChroniclesActivationTime = 1813587000;
+        // The split marker rules (ADR 004, rule 1) take the 2nd Kings instant:
+        // 2026-12-21T20:50:00.000Z protocol upgrade
+        consensus.splitMarkerActivationTime = 1797886200;
 
         /**
          * The message start string is designed to be unlikely to occur in
@@ -300,6 +303,10 @@ public:
         consensus.firstChroniclesActivationTime =
             mainnetConsensus.firstChroniclesActivationTime -
             testnetActivationOffset;
+        // The 2nd Kings gate is before this ships, so the split marker rules
+        // (ADR 004, rule 1) take a later activation on testnet:
+        // 2026-12-09T20:50:00.000Z
+        consensus.splitMarkerActivationTime = 1796849400;
 
         // "ltdk" with MSB set
         diskMagic[0] = 0xec;
@@ -435,6 +442,11 @@ public:
         // 2027-06-21T14:10:00.000Z protocol upgrade
         consensus.firstChroniclesActivationTime =
             mainnetConsensus.firstChroniclesActivationTime;
+        // The split marker rules (ADR 004, rule 1) follow the replay
+        // protection precedent: same instant as mainnet, overridable on
+        // regtest with -splitmarkeractivationtime=<timestamp>.
+        consensus.splitMarkerActivationTime =
+            mainnetConsensus.splitMarkerActivationTime;
 
         // "lrdk" with MSB set
         diskMagic[0] = 0xec;

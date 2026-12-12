@@ -45,7 +45,10 @@ class TaprootKeySpendTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.extra_args = [['-whitelist=noban@127.0.0.1',
                             f'-numbersactivationtime={NUMBERS_ACTIVATION_TIME}',
-                            f'-replayprotectionactivationtime={REPLAY_ACTIVATION_TIME}']]
+                            f'-replayprotectionactivationtime={REPLAY_ACTIVATION_TIME}',
+                            # The split marker rules (ADR 004, rule 1) are
+                            # another test's scope.
+                            '-splitmarkeractivationtime=9999999999']]
 
     def run_test(self):
         node = self.nodes[0]
