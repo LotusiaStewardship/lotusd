@@ -6,6 +6,7 @@
 import time
 from decimal import Decimal
 
+from test_framework.split_marker import split_marker_active
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -105,7 +106,24 @@ class KeyPoolTest(BitcoinTestFramework):
         assert_equal(res[0]['success'], True)
         w1.walletpassphrase('test', 100)
 
-        res = w1.sendtoaddress(address=address, amount=0.010000)
+        # DEV-568: w2 is funded to the satoshi because the cases below must
+        # exhaust the balance without a change output (a change address
+        # cannot be generated from the blank wallet). While the split
+        # marker rules are active, every wallet-funded transaction carries
+        # the marker output (34 serialized bytes: 340 sat at this 10 sat/B
+        # rate, 1683 sat at the 49.49 sat/B maximum below), so the funding
+        # and the exact amounts shift accordingly (measured on the
+        # gate-forced chain: the no-change fee estimate at 0.010 XRI/kB is
+        # 2250 sat, the maximum-rate fee 11136 sat).
+        if split_marker_active(nodes[0]):
+            funds = Decimal('0.012000')
+            exact_amount = Decimal('0.009650')  # funds - fee estimate - 100
+            dust_amount = Decimal('0.009710')   # leaves 40 sat of dust change
+        else:
+            funds = Decimal('0.010000')
+            exact_amount = Decimal('0.008000')
+            dust_amount = Decimal('0.007900')
+        res = w1.sendtoaddress(address=address, amount=funds)
         nodes[0].generate(1)
         destination = addr.pop()
 
@@ -119,42 +137,48 @@ class KeyPoolTest(BitcoinTestFramework):
                                 options={"subtractFeeFromOutputs": [0],
                                          "feeRate": 0.010})
 
-        # creating a 10,000 sat transaction without change, with a manual
-        # input, should still be possible
+        # creating a transaction without change, with a manual input, should
+        # still be possible (the output is the full balance so no change
+        # output is needed)
         res = w2.walletcreatefundedpsbt(
             inputs=w2.listunspent(),
-            outputs=[{destination: 0.010000}],
+            outputs=[{destination: w2.getbalance()}],
             options={"subtractFeeFromOutputs": [0], "feeRate": 0.010})
         assert_equal("psbt" in res, True)
 
-        # creating a 10,000 sat transaction without change should still be
-        # possible
+        # creating a transaction without change should still be possible
         res = w2.walletcreatefundedpsbt(
             inputs=[],
-            outputs=[{destination: 0.010000}],
+            outputs=[{destination: w2.getbalance()}],
             options={"subtractFeeFromOutputs": [0], "feeRate": 0.010})
         assert_equal("psbt" in res, True)
         # should work without subtractFeeFromOutputs if the exact fee is
         # subtracted from the amount
         res = w2.walletcreatefundedpsbt(inputs=[],
-                                        outputs=[{destination: 0.008000}],
+                                        outputs=[{destination: exact_amount}],
                                         options={"feeRate": 0.010})
         assert_equal("psbt" in res, True)
 
         # dust change should be removed
         res = w2.walletcreatefundedpsbt(inputs=[],
-                                        outputs=[{destination: 0.007900}],
+                                        outputs=[{destination: dust_amount}],
                                         options={"feeRate": 0.010})
         assert_equal("psbt" in res, True)
 
         # create a transaction without change at the maximum fee rate, such
-        # that the output is still spendable:
+        # that the output is still spendable (the fee comes out of the full
+        # balance; while the split marker rules are active it also carries
+        # the marker's 34 bytes at this rate: ceil(49.49 sat/B x 225 B) =
+        # 11136 sat, leaving a 864 sat spendable output)
         res = w2.walletcreatefundedpsbt(
             inputs=[],
-            outputs=[{destination: 0.010000}],
+            outputs=[{destination: w2.getbalance()}],
             options={"subtractFeeFromOutputs": [0], "feeRate": 0.04949})
         assert_equal("psbt" in res, True)
-        assert_equal(res["fee"], Decimal('0.009453'))
+        if split_marker_active(nodes[0]):
+            assert_equal(res["fee"], Decimal('0.011136'))
+        else:
+            assert_equal(res["fee"], Decimal('0.009453'))
 
         # creating a 10,000 sat transaction with a manual change address should
         # be possible

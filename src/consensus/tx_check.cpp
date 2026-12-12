@@ -33,20 +33,17 @@ static bool CheckTransactionCommon(const CTransaction &tx,
     // Check for negative or overflow output values (see CVE-2010-5139)
     //
     // The split marker (ADR 004, rule 1) is the only output allowed to carry
-    // a negative value: it must be the last output of the transaction, with
-    // exactly -2 satoshis. These shape rules hold at every height, so the
-    // template can never match a historical transaction and the marker is
-    // excluded from the value sum here.
+    // a negative value: the marker script with exactly -2 satoshis, excluded
+    // from the value sum. Its shape — the marker script appearing only as
+    // the last output — is enforced from the gate in
+    // ContextualCheckTransaction, so below the gate the template output is
+    // merely skipped here and every sum stays exact. Every other negative
+    // value is rejected at every height.
     Amount nValueOut = Amount::zero();
     for (size_t i = 0; i < tx.vout.size(); i++) {
         const CTxOut &txout = tx.vout[i];
 
-        if (IsSplitMarkerScript(txout.scriptPubKey)) {
-            if (i + 1 != tx.vout.size() ||
-                txout.nValue != SPLIT_MARKER_VALUE) {
-                return state.Invalid(TxValidationResult::TX_CONSENSUS,
-                                     "bad-txns-split-marker");
-            }
+        if (IsSplitMarkerOutput(txout)) {
             continue;
         }
 

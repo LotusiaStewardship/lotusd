@@ -14,6 +14,7 @@
 #include <coins.h>
 #include <config.h>
 #include <consensus/validation.h>
+#include <consensus/split_marker.h>
 #include <core_io.h>
 #include <hash.h>
 #include <index/blockfilterindex.h>
@@ -2357,6 +2358,13 @@ static RPCHelpMan getblockstats() {
                 Amount tx_total_out = Amount::zero();
                 if (loop_outputs) {
                     for (const CTxOut &out : tx->vout) {
+                        // The split marker output is excluded like every
+                        // other value sum: it never became a coin, so it
+                        // must not count toward total_out, the fee stats or
+                        // the UTXO-set size delta.
+                        if (IsSplitMarkerOutput(out)) {
+                            continue;
+                        }
                         tx_total_out += out.nValue;
                         utxo_size_inc +=
                             GetSerializeSize(out, PROTOCOL_VERSION) +
@@ -2389,6 +2397,13 @@ static RPCHelpMan getblockstats() {
                     const auto &txundo = blockUndo.vtxundo.at(i - 1);
                     for (const Coin &coin : txundo.vprevout) {
                         const CTxOut &prevoutput = coin.GetTxOut();
+
+                        // Defensive mirror of the outputs loop: a marker
+                        // output is never a coin and can never be spent, so
+                        // no undo entry can be one — skip it if one ever is.
+                        if (IsSplitMarkerOutput(prevoutput)) {
+                            continue;
+                        }
 
                         tx_total_in += prevoutput.nValue;
                         utxo_size_inc -=

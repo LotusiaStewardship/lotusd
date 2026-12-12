@@ -4,6 +4,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test transaction signing using the signrawtransaction* RPCs."""
 
+from test_framework.split_marker import CHAIN_ANCHOR_REFUSAL, split_marker_active
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -198,13 +199,34 @@ class SignRawTransactionsTest(BitcoinTestFramework):
             str(0x64),
         ]
 
-        # 1) If the sighash is valid with FORKID, the signature is complete
-        for sighash in valid_sighashes:
+        # 1) If the sighash is valid with FORKID, the signature is complete.
+        # While the split marker rules are active the chain anchor rule
+        # refuses SIGHASH_NONE / SIGHASH_SINGLE at signing, so those
+        # variants assert the pinned refusal instead; the ALL variants and
+        # the pre-gate regime keep the legacy path.
+        all_forkid_sighashes = [s for s in valid_sighashes
+                                if s.startswith("ALL")]
+        none_single_sighashes = [s for s in valid_sighashes
+                                 if not s.startswith("ALL")]
+        for sighash in all_forkid_sighashes:
             rawTxSigned = self.nodes[0].signrawtransactionwithkey(
                 rawTx, privKeys, inputs, sighash)
             assert 'complete' in rawTxSigned
             assert_equal(rawTxSigned['complete'], True)
             assert 'errors' not in rawTxSigned
+        if split_marker_active(self.nodes[0]):
+            for sighash in none_single_sighashes:
+                assert_raises_rpc_error(
+                    -8, CHAIN_ANCHOR_REFUSAL,
+                    self.nodes[0].signrawtransactionwithkey,
+                    rawTx, privKeys, inputs, sighash)
+        else:
+            for sighash in none_single_sighashes:
+                rawTxSigned = self.nodes[0].signrawtransactionwithkey(
+                    rawTx, privKeys, inputs, sighash)
+                assert 'complete' in rawTxSigned
+                assert_equal(rawTxSigned['complete'], True)
+                assert 'errors' not in rawTxSigned
 
         # 2) If FORKID is missing in the sighash, the RPC throws an error
         for sighash in no_forkid_sighashes:

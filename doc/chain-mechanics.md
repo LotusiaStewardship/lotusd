@@ -161,6 +161,55 @@ reproduce these outputs exactly or its blocks are invalid.
   epoch activation times; a new upgrade adds a branch there rather than editing the interpreter's
   default behaviour.
 
+## Split marker and chain anchor
+
+From the split-marker activation, every non-coinbase transaction ends with one fixed output — the
+**split marker** — and every signature hash commits the validating chain's block at a fixed height —
+the **chain anchor**. Both ride one gate on the median time past: mainnet activates with 2nd Kings
+at MTP `1797886200` (2026-12-21 20:50 UTC), testnet takes its own later instant at MTP `1796849400`
+(2026-12-09 20:50 UTC), and regtest uses mainnet's time. Implementations live in
+`src/consensus/split_marker.h` and `src/consensus/chain_anchor.h`.
+
+**The marker output.** The marker script is
+`76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac` — `OP_DUP OP_HASH160 <payload> OP_EQUALVERIFY
+OP_CHECKSIG`, the standard P2PKH shape — and the marker output carries it with exactly **−2
+satoshis** (−2 rather than −1 so it can never collide with `CTxOut::SetNull()`). From the gate,
+every non-coinbase transaction must end with it (`bad-txns-split-marker-missing`,
+`ContextualCheckTransaction`), which costs every transaction **34 serialized bytes**. The marker is
+excluded from every value sum (`GetValueOut`, `CheckTransactionCommon`, the block statistics) and
+is never a coin: `AddCoin` skips it, so it never enters the UTXO set, and the disconnect path
+mirrors that skip. The coinbase may not carry the marker script anywhere, in any position and with
+any value (`bad-txns-split-marker`).
+
+**The shape rules activate with the gate.** Below the instant nothing checks where a marker-script
+output sits or what it is worth: a transaction carrying the script with a positive value in any
+position is an ordinary transaction, and a node crossing the activation connects past such outputs
+without stalling. The every-height rules are only that any output other than the exact template
+must be non-negative (`bad-txns-vout-negative`), and that the exact template — the marker script
+with exactly −2 — is skipped in the sums. From the instant, the marker script may appear only as
+the last output with exactly −2 satoshis (`bad-txns-split-marker`).
+
+**The chain anchor.** From the same instant, every signature hash is the replay-protection preimage
+described above, followed by the 32-byte hash of this chain's block at the anchor height — mainnet
+height `1428771` (`00000000004111e12901565a58cf742179df60679dba1c47696ba0cff0f6927c`), the genesis
+block on testnet and regtest, where the anchor height is 0. The anchor is read from the node's own
+block index, never compiled in: code adopted verbatim on another chain commits that chain's own
+block, and signatures made here still fail there. A node that has not yet observed the anchor block
+refuses to sign rather than commit a zero anchor. `SeedChainAnchor` seeds it from the block index
+(`src/validation.cpp`), and the anchor enters every digest in `SignatureHash`
+(`src/script/interpreter.cpp`) under `SCRIPT_ENABLE_CHAIN_ANCHOR`.
+
+**The refusal.** From the instant, `SIGHASH_NONE` and `SIGHASH_SINGLE` are refused — with or
+without `ANYONECANPAY` — at the sighash dispatch and at every signing surface (wallet, RPC,
+`lotus-tx`). A signature under either hash type still verifies after the marker is deleted, so
+anyone could strip the marker and hand the bare transaction to a chain that accepts it; refusing
+the two types is what makes the marker unstrippable. `SIGHASH_ALL`, including
+`ALL|ANYONECANPAY`, remains usable: it commits every output, marker included.
+
+**Coverage.** Transactions signed before the instant are not covered: their signatures commit no
+anchor and keep their pre-instant meaning, and replaying them is out of scope for this mechanism.
+The rules protect transactions signed from the instant onward.
+
 ## Block size and transaction size
 
 There is no fixed consensus block-size constant. A node accepts blocks up to its configured
@@ -238,7 +287,9 @@ mainnet's times.
 
 What an epoch changes is the miner-fund address set and its payout mode. The table above is the
 activation schedule and `doc/upgrades/` carries a write-up per epoch. The coinbase height commitment
-is not epoch-scoped: it applies from height 1. Activation predicates live in
+is not epoch-scoped: it applies from height 1. The split marker and chain anchor rules ride the
+2nd Kings gate on mainnet and take their own instant on testnet — see
+[Split marker and chain anchor](#split-marker-and-chain-anchor). Activation predicates live in
 `src/consensus/activation.cpp`. Adding an upgrade means adding an activation time, an
 `Is...Enabled` predicate, the rules it gates, and functional tests on both sides of the boundary.
 

@@ -5,10 +5,13 @@
 
 #include <wallet/wallet.h>
 
+#include <algorithm>
 #include <chain.h>
 #include <chainparams.h>
 #include <config.h>
+#include <consensus/chain_anchor.h>
 #include <consensus/consensus.h>
+#include <consensus/split_marker.h>
 #include <consensus/validation.h>
 #include <fs.h>
 #include <interfaces/wallet.h>
@@ -1448,6 +1451,12 @@ isminetype CWallet::IsMine(const CScript &script) const {
 
 Amount CWallet::GetCredit(const CTxOut &txout,
                           const isminefilter &filter) const {
+    // The split marker (ADR 004, rule 1) is never a coin and its -2 value
+    // is outside MoneyRange: skip it here like the value sums do, instead of
+    // throwing while the wallet accounts for its own transactions.
+    if (IsSplitMarkerOutput(txout)) {
+        return Amount::zero();
+    }
     if (!MoneyRange(txout.nValue)) {
         throw std::runtime_error(std::string(__func__) +
                                  ": value out of range");
@@ -1485,6 +1494,11 @@ bool CWallet::IsChange(const CScript &script) const {
 
 Amount CWallet::GetChange(const CTxOut &txout) const {
     AssertLockHeld(cs_wallet);
+    // The split marker (ADR 004, rule 1) carries -2 satoshis, outside
+    // MoneyRange: it is never change, skip it.
+    if (IsSplitMarkerOutput(txout)) {
+        return Amount::zero();
+    }
     if (!MoneyRange(txout.nValue)) {
         throw std::runtime_error(std::string(__func__) +
                                  ": value out of range");
@@ -1818,6 +1832,13 @@ void CWalletTx::GetAmounts(std::list<COutputEntry> &listReceived,
     // Sent/received.
     for (unsigned int i = 0; i < tx->vout.size(); ++i) {
         const CTxOut &txout = tx->vout[i];
+        // The split marker (ADR 004, rule 1) is not a payment: its -2 value
+        // is excluded from the value sums, so it is left out of the
+        // sent/received entries as well (the fee already uses GetValueOut,
+        // which skips it).
+        if (IsSplitMarkerOutput(txout)) {
+            continue;
+        }
         isminetype fIsMine = pwallet->IsMine(txout);
         // Only need to handle txouts if AT LEAST one of these is true:
         //   1) they debit from us (sent)
@@ -3015,9 +3036,19 @@ bool CWallet::FundTransaction(CMutableTransaction &tx, Amount &nFeeRet,
                               CCoinControl coinControl) {
     std::vector<CRecipient> vecSend;
 
+    // The split marker (ADR 004, rule 1) may already be present as the
+    // caller's last output. It is not a spendable recipient: exclude it from
+    // the funding request so CreateTransaction's own marker (appended last,
+    // after change) lines up with it instead of appending a second one.
+    bool tx_has_marker =
+        !tx.vout.empty() && IsSplitMarkerOutput(tx.vout.back());
+
     // Turn the txout set into a CRecipient vector.
     for (size_t idx = 0; idx < tx.vout.size(); idx++) {
         const CTxOut &txOut = tx.vout[idx];
+        if (tx_has_marker && idx + 1 == tx.vout.size()) {
+            continue;
+        }
         CRecipient recipient = {txOut.scriptPubKey, txOut.nValue,
                                 setSubtractFeeFromOutputs.count(idx) == 1};
         vecSend.push_back(recipient);
@@ -3039,15 +3070,32 @@ bool CWallet::FundTransaction(CMutableTransaction &tx, Amount &nFeeRet,
         return false;
     }
 
+    // The change output is inserted before CreateTransaction's trailing
+    // marker, so nChangePosInOut always indexes a position at or before the
+    // marker in both transactions and the two layouts stay aligned.
     if (nChangePosInOut != -1) {
         tx.vout.insert(tx.vout.begin() + nChangePosInOut,
                        tx_new->vout[nChangePosInOut]);
     }
 
     // Copy output sizes from new transaction; they may have had the fee
-    // subtracted from them.
-    for (size_t idx = 0; idx < tx.vout.size(); idx++) {
+    // subtracted from them. Only the aligned prefix (the caller's
+    // non-marker outputs plus the inserted change) is copied: when the
+    // caller supplied a trailing split marker but the gate is not active
+    // (or vice versa), the two layouts differ by exactly that trailing
+    // output, which keeps its own value.
+    const size_t aligned_outputs =
+        std::min(tx.vout.size(), tx_new->vout.size());
+    for (size_t idx = 0; idx < aligned_outputs; idx++) {
         tx.vout[idx].nValue = tx_new->vout[idx].nValue;
+    }
+
+    // Carry the marker CreateTransaction appended over to the funded
+    // transaction, unless the caller already supplied it as the last output
+    // (it was skipped above, so no second marker is added).
+    if (!tx_has_marker && !tx_new->vout.empty() &&
+        IsSplitMarkerOutput(tx_new->vout.back())) {
+        tx.vout.push_back(tx_new->vout.back());
     }
 
     // Add new txins (keeping original txin scriptSig/order)
@@ -3312,6 +3360,26 @@ bool CWallet::CreateTransactionInternal(const std::vector<CRecipient> &vecSend,
                 txNew.vout.push_back(txout);
             }
 
+            // The split marker (ADR 004, rule 1): while the split-marker
+            // gate is active, append it after every other output, including
+            // change, so it is always vout.back(). The append rides the same
+            // seeded runtime state the signing anchor uses
+            // (IsChainAnchorRuleActive rides the split-marker gate), so the
+            // shape flips exactly when validation starts requiring the
+            // marker, and shape and signature domain stay in lockstep. The
+            // marker is excluded from the value sums (CTransaction::
+            // GetValueOut skips it); its 34 serialized bytes still count
+            // toward the fee, which the size accounting below picks up once
+            // it is part of the transaction.
+            const bool append_marker = IsChainAnchorRuleActive();
+            const unsigned int marker_size =
+                ::GetSerializeSize(CTxOut(SPLIT_MARKER_VALUE,
+                                          SplitMarkerScript()),
+                                   PROTOCOL_VERSION);
+            if (append_marker && !coin_selection_params.m_subtract_fee_outputs) {
+                coin_selection_params.tx_noinputs_size += marker_size;
+            }
+
             // Choose coins to use
             bool bnb_used = false;
             if (pick_new_inputs) {
@@ -3373,6 +3441,16 @@ bool CWallet::CreateTransactionInternal(const std::vector<CRecipient> &vecSend,
                 }
             } else {
                 nChangePosInOut = -1;
+            }
+
+            // Append the split marker (ADR 004, rule 1) as the last output,
+            // after the change output, so the marker is always vout.back()
+            // and the change position reported to callers stays before it.
+            // Its -2 value is excluded from the value sums and it is never a
+            // coin; the fee estimate below sees its 34 bytes.
+            if (append_marker) {
+                txNew.vout.push_back(
+                    CTxOut(SPLIT_MARKER_VALUE, SplitMarkerScript()));
             }
 
             // Dummy fill vin for maximum size estimation

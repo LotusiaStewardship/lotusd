@@ -14,7 +14,10 @@
 // use the real Lotusia mainnet anchor, the block at height 1,428,771.
 
 #include <amount.h>
+#include <chain.h>
+#include <chainparams.h>
 #include <consensus/chain_anchor.h>
+#include <consensus/params.h>
 #include <consensus/split_marker.h>
 #include <hash.h>
 #include <key.h>
@@ -25,8 +28,11 @@
 #include <script/script_exec_data.h>
 #include <script/script_flags.h>
 #include <script/sighashtype.h>
+#include <sync.h>
+#include <test/data/split-marker-chain-anchor-vectors.json.h>
 #include <test/util/setup_common.h>
 #include <uint256.h>
+#include <validation.h>
 
 #include <boost/test/unit_test.hpp>
 
@@ -127,6 +133,27 @@ BOOST_AUTO_TEST_CASE(anchor_storage_roundtrip) {
     AnchorScope unset(uint256(), false);
     BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
     BOOST_CHECK(!IsChainAnchorRuleActive());
+}
+
+BOOST_AUTO_TEST_CASE(vendored_vector_file_is_pinned) {
+    // The vendored conformance vectors (ADR 004, rules 2 and 3) are a
+    // verbatim copy of the canonical file,
+    // docs/conformance/split-marker-chain-anchor-vectors.json, which lives
+    // in the private decision monorepo this tree cannot read. The SHA-256
+    // below is the agreement between the two: the same hash is pinned at
+    // test time by every public consumer (xpi-ts, bitcoinsuite,
+    // lotus-test-suite), so each surface proves it carries the same bytes
+    // without reaching the monorepo. Compare the digest bytes directly:
+    // uint256::GetHex() prints the reversed display form.
+    CSHA256 sha;
+    sha.Write(json_tests::split_marker_chain_anchor_vectors,
+              sizeof(json_tests::split_marker_chain_anchor_vectors));
+    uint256 pinned;
+    sha.Finalize(pinned.begin());
+    const std::vector<uint8_t> expected = ParseHex(
+        "ed230402df4ea48cbda891b64ce7c98a77cff8f01f66e44330a03469d848b575");
+    BOOST_CHECK_EQUAL(expected.size(), uint256().size());
+    BOOST_CHECK(memcmp(pinned.begin(), expected.data(), expected.size()) == 0);
 }
 
 BOOST_AUTO_TEST_CASE(digest_vectors_bip143) {
@@ -278,6 +305,56 @@ BOOST_AUTO_TEST_CASE(missing_anchor_fails_gated_signature_hash) {
                       SigHashType().withForkId(), cache, anchor_flags)
             .GetHex(),
         "78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c");
+}
+
+// The signing-surface refusal helper (DEV-456): the same gate and base
+// types the sighash dispatch refuses, reported as a boolean so wallet, RPC
+// and lotus-tx errors name the rule instead of failing a signature.
+BOOST_AUTO_TEST_CASE(signing_surface_refusal_helper_matches_dispatch) {
+    // Gate off: nothing is refused at the surface level, matching the
+    // ungated sighash dispatch.
+    AnchorScope scope(uint256S(MAINNET_ANCHOR_HEX), false);
+    for (bool acp : {false, true}) {
+        const SigHashType acp_flag =
+            acp ? SigHashType().withAnyoneCanPay() : SigHashType();
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::NONE)));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::SINGLE)));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withForkId()));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withLotus()));
+    }
+
+    // Gate on: NONE and SINGLE refused, with or without ANYONECANPAY and
+    // for every algorithm; ALL untouched.
+    SetChainAnchorRuleActive(true);
+    for (bool acp : {false, true}) {
+        const SigHashType acp_flag =
+            acp ? SigHashType().withAnyoneCanPay() : SigHashType();
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::NONE)));
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::SINGLE)));
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::NONE).withForkId()));
+        BOOST_CHECK(ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::SINGLE).withLotus()));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withForkId()));
+        BOOST_CHECK(!ChainAnchorRuleRefusesSigHash(
+            acp_flag.withBaseType(BaseSigHashType::ALL).withLotus()));
+    }
+
+    // The shared error strings name the rule and the unobserved-anchor
+    // refusal.
+    BOOST_CHECK(std::string(CHAIN_ANCHOR_SIGHASH_REFUSAL)
+                    .find("chain anchor rule") != std::string::npos);
+    BOOST_CHECK(std::string(CHAIN_ANCHOR_SIGHASH_REFUSAL)
+                    .find("SIGHASH_ALL") != std::string::npos);
+    BOOST_CHECK(std::string(CHAIN_ANCHOR_UNOBSERVED_REFUSAL)
+                    .find("has not been observed") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(none_and_single_are_refused_after_the_gate) {
@@ -463,6 +540,54 @@ BOOST_AUTO_TEST_CASE(checkdatasig_is_unaffected) {
     BOOST_CHECK_MESSAGE(gated, "CHECKDATASIG gated serror="
                                    << ScriptErrorString(serror2)
                                    << " plain=" << plain);
+}
+
+// The seeding behavior needs a real chain: the anchor is this chain's own
+// block at the anchor height, read from the block index at the tip.
+BOOST_FIXTURE_TEST_CASE(seed_chain_anchor_write_once, TestChain100Setup) {
+    LOCK(cs_main);
+    const uint256 genesis = ::ChainActive()[0]->GetBlockHash();
+    const int64_t tip_mtp = ::ChainActive().Tip()->GetMedianTimePast();
+
+    // The fixture's own block connections already seeded the anchor (the
+    // regtest anchor height is 0), so start from the unseeded state to
+    // exercise the deferred paths.
+    SetChainAnchorBlockHash(uint256());
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+
+    Consensus::Params params = Params().GetConsensus();
+
+    // The rule is active at the tip's median time past: with the gate above
+    // it the seed leaves the rule inactive, and with the tip below the
+    // anchor height (regtest anchors height 0; anything above the tip is
+    // out of reach) the anchor stays unset.
+    params.splitMarkerActivationTime = tip_mtp + 1000;
+    params.chainAnchorHeight = 9999;
+    SeedChainAnchor(params);
+    BOOST_CHECK(!IsChainAnchorRuleActive());
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+
+    // Flipping the gate below the tip's median time past flips the rule.
+    params.splitMarkerActivationTime = tip_mtp - 1000;
+    SeedChainAnchor(params);
+    BOOST_CHECK(IsChainAnchorRuleActive());
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+
+    // With the anchor height covered, the first seeding call wins: the
+    // anchor is the chain's genesis block, and a second call does not move
+    // it.
+    params.chainAnchorHeight = 0;
+    SeedChainAnchor(params);
+    BOOST_CHECK(GetChainAnchorBlockHash() == genesis);
+    SeedChainAnchor(params);
+    BOOST_CHECK(GetChainAnchorBlockHash() == genesis);
+
+    // Leave the process-global anchor state as it was found, so the other
+    // suites are order-independent.
+    SetChainAnchorBlockHash(uint256());
+    SetChainAnchorRuleActive(false);
+    BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
+    BOOST_CHECK(!IsChainAnchorRuleActive());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

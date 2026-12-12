@@ -8,6 +8,10 @@ def main(test_name, input_file):
     with open(input_file, "rb") as f:
         contents = f.read()
 
+    # Dashes are valid in data file names (the conformance vector file
+    # keeps its canonical dashed name) but not in C++ identifiers.
+    test_name = test_name.replace("-", "_")
+
     print("#include <cstdint>\n")
     print("namespace json_tests {")
     print("static const uint8_t {}[] = {{".format(test_name))
