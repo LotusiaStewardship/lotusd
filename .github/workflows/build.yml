@@ -561,89 +561,18 @@ jobs:
           echo "Manifest complete: $count assets + SHA256SUMS"
 
       - name: Generate release notes
+        # The changelog base is the most recent published release that is an
+        # ancestor of this tag, not the most recent tag. Tags that were cut but
+        # never published are listed in the body. The script also handles the
+        # tag-push versus workflow_dispatch base difference.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # The changelog must contain exactly the commits between the previous release and the
-          # tag being built. Three things in the obvious implementation leak outside that range
-          # on this repo:
-          #   * `git describe --tags` picks the *nearest* tag by commit distance and matches any
-          #     tag at all; this repo carries 23 non-release tags (11.0.0, archive/pr/...), any
-          #     of which could be selected as "previous release".
-          #   * a plain version sort can pick a tag this commit does not descend from: releases
-          #     such as v11.4.15 were cut from branches that were never merged back, so
-          #     prev..HEAD would re-list commits that already shipped.
-          #   * falling back to `git log -20` is not a range at all.
-          # `--merged HEAD` keeps only ancestors, `--list 'v*'` keeps only release tags, and
-          # `--sort=-v:refname` orders by version rather than by distance.
-          CURRENT_TAG="v$VERSION"
-          # Anchor the range to the commit actually being released: the tag if it exists (a tag
-          # push checks out the tag), otherwise HEAD (a dispatch builds a commit that is not yet
-          # tagged). Using HEAD unconditionally is wrong when rebuilding an older tag -- the
-          # candidate list would then include releases newer than the one being built.
-          if git rev-parse -q --verify "refs/tags/${CURRENT_TAG}" >/dev/null; then
-            BASE="${CURRENT_TAG}"
-          else
-            BASE="HEAD"
-          fi
-          prev_tag=$(git tag --merged "$BASE" --list 'v*' --sort=-v:refname \
-                     | grep -vxF "$CURRENT_TAG" | head -n 1 || true)
-          if [ -z "$prev_tag" ]; then
-            RANGE="$BASE"
-            since="the first commit"
-          else
-            RANGE="${prev_tag}..${BASE}"
-            since="${prev_tag}"
-          fi
-          echo "Changelog range: ${RANGE} ($(git rev-list --count "$RANGE") commits)"
-          changelog=$(git log --pretty=format:"- %s" "$RANGE")
-
-          cat > release_notes.md <<EOF
-          ## Lotus v$VERSION
-
-          This release brings the latest improvements to the Lotus daemon, command-line tools,
-          and desktop GUI wallet.
-
-          ### What's Changed
-          _Commits from ${since} to ${CURRENT_TAG}._
-
-          ${changelog}
-
-          ### Docker Images
-          - \`ghcr.io/$REPO_OWNER_LC/lotus-x86_64-linux-gnu:$VERSION\` — Linux x86_64 daemon and CLI tools
-          - \`ghcr.io/$REPO_OWNER_LC/lotus-arm-linux-gnueabihf:$VERSION\` — Linux ARM daemon and CLI tools
-          - \`ghcr.io/$REPO_OWNER_LC/lotus-aarch64-linux-gnu:$VERSION\` — Linux AArch64 daemon and CLI tools
-          - \`ghcr.io/$REPO_OWNER_LC/lotus-win64:$VERSION\` — Windows daemon and CLI tools
-          - \`ghcr.io/$REPO_OWNER_LC/lotus-osx:$VERSION\` — macOS daemon and CLI tools
-          - \`ghcr.io/$REPO_OWNER_LC/lotus-seeder:$VERSION\` — DNS seeder only (x86_64)
-
-          ### Binary Packages
-
-          **Linux:**
-          - \`lotus-$VERSION-x86_64-linux-gnu.tar.gz\` — x86_64 binaries, GUI included
-          - \`lotus-$VERSION-x86_64-linux-gnu-debug.tar.gz\` — x86_64 debug symbols
-          - \`lotus-$VERSION-arm-linux-gnueabihf.tar.gz\` — ARM binaries, GUI included
-          - \`lotus-$VERSION-arm-linux-gnueabihf-debug.tar.gz\` — ARM debug symbols
-          - \`lotus-$VERSION-aarch64-linux-gnu.tar.gz\` — AArch64 binaries, GUI included
-          - \`lotus-$VERSION-aarch64-linux-gnu-debug.tar.gz\` — AArch64 debug symbols
-
-          **Windows:**
-          - \`lotus-$VERSION-win64-setup-unsigned.exe\` — x86_64 Windows NSIS installer (includes lotus-qt)
-          - \`lotus-$VERSION-x86_64-w64-mingw32.zip\` — x86_64 Windows binaries
-          - \`lotus-$VERSION-x86_64-w64-mingw32-debug.zip\` — x86_64 Windows debug symbols
-
-          **macOS:**
-          - \`lotus-$VERSION-osx-unsigned.dmg\` — x86_64 macOS disk image (unsigned)
-          - \`lotus-$VERSION-x86_64-apple-darwin16.tar.gz\` — x86_64 macOS binaries
-
-          **Source:**
-          - \`lotus-$VERSION.tar.gz\` — source code
-
-          ### Verifying
-          Checksums are available in \`SHA256SUMS\` attached to this release.
-
-          ### Installing
-          Pull the Docker image for your platform, or download the tarball, extract it, and run \`./lotusd\`.
-          See the [repository README](https://github.com/${{ github.repository }}) for detailed instructions.
-          EOF
+          python3 contrib/devtools/release_notes.py \
+            --version "$VERSION" \
+            --repository "$GITHUB_REPOSITORY" \
+            --repo-owner-lc "$REPO_OWNER_LC" \
+            --output release_notes.md
 
       - name: Create release
         uses: softprops/action-gh-release@v2

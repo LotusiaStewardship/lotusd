@@ -81,7 +81,8 @@ Pushing `vX.Y.Z` triggers `.github/workflows/build.yml` (`on: push: tags: ["v*.*
   installer;
 - runs the functional test suite against the linux x86_64 binaries;
 - requires the full 13-file asset manifest before creating the release;
-- generates notes for exactly `previous-release..tag`;
+- generates notes from the most recent published release to the tag, and lists any tags in
+  between that were cut but never published;
 - publishes the release and pushes images to `ghcr.io`.
 
 ## Testing the pipeline without cutting a release
@@ -98,6 +99,10 @@ publishing it by accident would take over that release.
 
 ## If a build fails
 
-The tag is already published, so the release simply does not appear. Re-run the workflow for that
-tag after fixing the problem, or delete the tag (`git push origin :vX.Y.Z`) and cut it again. A
-tag on a commit that is not on `master` is never a valid release.
+The tag is already pushed, so the release simply does not appear. Do not delete or re-point the
+tag. Cut the next patch from `master`; its release body lists the dead tag as never published and
+carries the full feature set the dead tag was meant to publish. A tag on a commit that is not on
+`master` is never a valid release.
+
+A release-only test that fails for a timing or load reason may be rerun on the same tag; a failure
+that is deterministic in the tree is a code failure, not a flake.
