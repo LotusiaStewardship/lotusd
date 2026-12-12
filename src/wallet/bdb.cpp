@@ -698,8 +698,18 @@ bool BerkeleyDatabase::Backup(const std::string &strDest) const {
                         return false;
                     }
 
+                    // boost::filesystem renamed copy_option to copy_options
+                    // (the std::filesystem spelling) in 1.86 and later removed
+                    // the old name; the release builders' depends toolchain
+                    // still builds against an older boost, so spell the flag
+                    // per version.
+#if BOOST_VERSION >= 108600
                     fs::copy_file(pathSrc, pathDest,
                                   fs::copy_options::overwrite_existing);
+#else
+                    fs::copy_file(pathSrc, pathDest,
+                                  fs::copy_option::overwrite_if_exists);
+#endif
                     LogPrintf("copied %s to %s\n", strFile,
                               fs::PathToString(pathDest));
                     return true;
