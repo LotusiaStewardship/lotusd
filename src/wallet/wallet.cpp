@@ -3364,7 +3364,7 @@ bool CWallet::CreateTransactionInternal(const std::vector<CRecipient> &vecSend,
             // gate is active, append it after every other output, including
             // change, so it is always vout.back(). The append rides the same
             // seeded runtime state the signing anchor uses
-            // (IsChainAnchorRuleActive rides the split-marker gate), so the
+            // (IsChainAnchorRuleActive rides the 2nd Kings gate), so the
             // shape flips exactly when validation starts requiring the
             // marker, and shape and signature domain stay in lockstep. The
             // marker is excluded from the value sums (CTransaction::

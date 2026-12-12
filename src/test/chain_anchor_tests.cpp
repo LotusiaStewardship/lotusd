@@ -561,14 +561,14 @@ BOOST_FIXTURE_TEST_CASE(seed_chain_anchor_write_once, TestChain100Setup) {
     // it the seed leaves the rule inactive, and with the tip below the
     // anchor height (regtest anchors height 0; anything above the tip is
     // out of reach) the anchor stays unset.
-    params.splitMarkerActivationTime = tip_mtp + 1000;
+    params.secondKingsActivationTime = tip_mtp + 1000;
     params.chainAnchorHeight = 9999;
     SeedChainAnchor(params);
     BOOST_CHECK(!IsChainAnchorRuleActive());
     BOOST_CHECK(GetChainAnchorBlockHash().IsNull());
 
     // Flipping the gate below the tip's median time past flips the rule.
-    params.splitMarkerActivationTime = tip_mtp - 1000;
+    params.secondKingsActivationTime = tip_mtp - 1000;
     SeedChainAnchor(params);
     BOOST_CHECK(IsChainAnchorRuleActive());
     BOOST_CHECK(GetChainAnchorBlockHash().IsNull());

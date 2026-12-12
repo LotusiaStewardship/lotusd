@@ -52,7 +52,7 @@ MARKER_SCRIPT = CScript(bytes.fromhex(MARKER_SCRIPT_HEX))
 MARKER_VALUE = -2
 
 # The gate for this test, crossed explicitly with setmocktime below. Both the
-# split-marker activation and the replay-protection activation take it, so
+# 2nd Kings activation and the replay-protection activation take it, so
 # the mainnet shape (fork id and anchor together) is exercised, matching
 # chain_anchor.py; split_marker.py covers the other combination.
 ACTIVATION_TIME = 2000000000
@@ -83,7 +83,7 @@ class ChainAnchorSigningSurfacesTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.extra_args = [[
             "-whitelist=noban@127.0.0.1",
-            "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
+            "-secondkingsactivationtime={}".format(ACTIVATION_TIME),
             "-replayprotectionactivationtime={}".format(ACTIVATION_TIME),
         ]] * 2
 

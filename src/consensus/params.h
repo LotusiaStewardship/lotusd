@@ -73,9 +73,6 @@ struct Params {
     /** Unit time used for MTP activation of 2027-06-21T14:10:00.000Z protocol
      * upgrade */
     int firstChroniclesActivationTime;
-    /** Unit time used for MTP activation of the split marker rules (ADR 004,
-     * rule 1) */
-    int splitMarkerActivationTime;
 
     /** Height of the block whose hash anchors every signature while the
      * chain-anchor rules (ADR 004, rule 2) are active. Mainnet anchors the

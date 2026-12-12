@@ -335,7 +335,7 @@ void SeedChainAnchor(const Consensus::Params &params) {
     // the next block. Signing surfaces read this runtime state (verification
     // derives it per block from the script flags instead, so it never decides
     // block validation).
-    SetChainAnchorRuleActive(IsSplitMarkerEnabled(
+    SetChainAnchorRuleActive(IsSecondKingsEnabled(
         params, tip ? tip->GetMedianTimePast() : 0));
 
     // The anchor is this chain's own block at the anchor height, read from
@@ -1687,11 +1687,10 @@ static uint32_t GetNextBlockScriptFlags(const Consensus::Params &params,
 
     // The chain-anchor rules (ADR 004, rules 2 and 3: append the chain's
     // anchor block hash to every signature preimage and refuse
-    // SIGHASH_NONE / SIGHASH_SINGLE) ride the split-marker activation, which
-    // is the 2nd Kings instant on mainnet and a later instant on testnet
-    // (whose 2nd Kings gate has already passed). They must not ride
-    // SCRIPT_ENABLE_REPLAY_PROTECTION, which is already active on testnet.
-    if (IsSplitMarkerEnabled(params, pindex->GetMedianTimePast())) {
+    // SIGHASH_NONE / SIGHASH_SINGLE) ride the 2nd Kings activation. They
+    // must not ride SCRIPT_ENABLE_REPLAY_PROTECTION, which is already active
+    // on testnet.
+    if (IsSecondKingsEnabled(params, pindex->GetMedianTimePast())) {
         flags |= SCRIPT_ENABLE_CHAIN_ANCHOR;
     }
 

@@ -24,9 +24,9 @@ from decimal import Decimal
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
 
-# The gate for this test, crossed explicitly with setmocktime below. The
-# replay-protection gate is kept far away so this test exercises the marker
-# rules alone, like split_marker.py does.
+# The 2nd Kings gate for this test, crossed explicitly with setmocktime
+# below. The replay-protection gate is kept far away so this test exercises
+# the marker rules alone, like split_marker.py does.
 ACTIVATION_TIME = 2000000000
 REPLAY_PROTECTION_OFF_TIME = ACTIVATION_TIME + 1000000000
 
@@ -51,7 +51,7 @@ class ChainAnchorVerifyDbTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.extra_args = [[
             "-whitelist=noban@127.0.0.1",
-            "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
+            "-secondkingsactivationtime={}".format(ACTIVATION_TIME),
             "-replayprotectionactivationtime={}".format(
                 REPLAY_PROTECTION_OFF_TIME),
         ]]

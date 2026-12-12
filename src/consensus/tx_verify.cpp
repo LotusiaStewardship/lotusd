@@ -56,7 +56,7 @@ bool ContextualCheckTransaction(const Consensus::Params &params,
                                 "bad-txns-undersize");
     }
 
-    // From the split marker activation (ADR 004, rule 1), every non-coinbase
+    // From the 2nd Kings activation (ADR 004, rule 1), every non-coinbase
     // transaction must end with the marker, and the marker script may appear
     // nowhere else: any output carrying it must be the last output with
     // exactly -2 satoshis. The coinbase may not carry the marker script at
@@ -69,7 +69,7 @@ bool ContextualCheckTransaction(const Consensus::Params &params,
     // marker template outside the compliant position is just a transaction
     // with an ordinary output, and nothing about it stalls the chain across
     // the activation.
-    if (IsSplitMarkerEnabled(params, nMedianTimePast)) {
+    if (IsSecondKingsEnabled(params, nMedianTimePast)) {
         if (tx.IsCoinBase()) {
             for (const CTxOut &txout : tx.vout) {
                 if (IsSplitMarkerScript(txout.scriptPubKey)) {

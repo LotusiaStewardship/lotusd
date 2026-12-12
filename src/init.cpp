@@ -418,7 +418,7 @@ void SetupServerArgs(NodeContext &node) {
     std::vector<std::string> hidden_args = {
         "-dbcrashratio", "-forcecompactdb", "-maxaddrtosend", "-parkdeepreorg",
         "-automaticunparking", "-replayprotectionactivationtime",
-        "-splitmarkeractivationtime", "-enableminerfund",
+        "-enableminerfund",
         // GUI args. These will be overwritten by SetupUIArgs for the GUI
         "-allowselfsignedrootcertificates", "-choosedatadir", "-lang=<lang>",
         "-min", "-resetguisettings", "-rootcertificates=<file>", "-splash",

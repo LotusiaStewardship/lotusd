@@ -5,7 +5,7 @@
 """Helpers for the split marker rules (ADR 004, rule 1) in dual-regime tests.
 
 The wallet suite runs in two regimes: with the split marker rules active
-(the gate in the past, e.g. forced via -splitmarkeractivationtime) and
+(the gate in the past, e.g. forced via -secondkingsactivationtime) and
 with them pending (default regtest params, the CI regime at merge time).
 These helpers let a test behave correctly in both without weakening what
 it verifies:
@@ -20,8 +20,8 @@ it verifies:
 * ``is_marker_vout``/``money_vouts`` identify the marker in decoded output
   lists so shape/count assertions can account for it regime-agnostically.
 * ``split_marker_active`` reports whether the rules are active for new
-  transactions on a node, mirroring IsSplitMarkerEnabled: the effective
-  -splitmarkeractivationtime (argv override, else the chain default
+  transactions on a node, mirroring IsSecondKingsEnabled: the effective
+  -secondkingsactivationtime (argv override, else the chain default
   1797886200, the mainnet 2nd Kings instant that regtest also defaults to)
   compared against the tip's median time past — the same instant the
   signing surfaces read (validation.cpp SeedChainAnchor).
@@ -138,13 +138,13 @@ def money_vouts(decoded_tx):
 
 def split_marker_active(node):
     """Whether the split marker rules are active for new transactions on
-    this node — mirrors IsSplitMarkerEnabled: the effective
-    -splitmarkeractivationtime compared against the tip's median time past
+    this node — mirrors IsSecondKingsEnabled: the effective
+    -secondkingsactivationtime compared against the tip's median time past
     (the same instant SeedChainAnchor feeds the signing surfaces)."""
     activation = DEFAULT_ACTIVATION_TIME
     if node.process is not None and node.process.args is not None:
         for arg in node.process.args:
-            if arg.startswith("-splitmarkeractivationtime="):
+            if arg.startswith("-secondkingsactivationtime="):
                 activation = int(arg.split("=", 1)[1])
                 break
     mediantime = node.getblockheader(node.getbestblockhash())["mediantime"]
