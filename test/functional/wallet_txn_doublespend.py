@@ -6,6 +6,7 @@
 from decimal import Decimal
 
 from test_framework.blocktools import SUBSIDY
+from test_framework.split_marker import append_split_marker
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, find_output
 
@@ -74,7 +75,11 @@ class TxnMallTest(BitcoinTestFramework):
         outputs[node1_address] = starting_balance - Decimal('140')
         outputs[change_address] = Decimal('80') + doublespend_fee
         rawtx = self.nodes[0].createrawtransaction(inputs, outputs)
-        doublespend = self.nodes[0].signrawtransactionwithwallet(rawtx)
+        # The split marker must close the transaction while the rules are
+        # active; the template output is valid at every height, so the raw
+        # flow appends it unconditionally (test_framework.split_marker).
+        doublespend = self.nodes[0].signrawtransactionwithwallet(
+            append_split_marker(rawtx))
         assert_equal(doublespend["complete"], True)
 
         # Create two spends using 1 260 Lotus coin each

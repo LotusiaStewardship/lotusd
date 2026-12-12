@@ -36,6 +36,7 @@ import itertools
 from decimal import Decimal
 
 from test_framework.descriptors import descsum_check, descsum_create
+from test_framework.split_marker import money_vouts
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_greater_than
 
@@ -142,13 +143,18 @@ class AddressTypeTest(BitcoinTestFramework):
                 destinations, 0.001))
         raw_tx = self.nodes[node_sender].getrawtransaction(txid)
         tx = self.nodes[node_sender].decoderawtransaction(raw_tx)
+        # While the split marker rules are active the wallet send also
+        # carries the marker output, which is never a coin and is not a
+        # change output — exclude it so the shape check holds in both
+        # regimes.
+        money_outputs = money_vouts(tx)
 
         # Make sure the transaction has change:
-        assert_equal(len(tx["vout"]), len(destinations) + 1)
+        assert_equal(len(money_outputs), len(destinations) + 1)
 
         # Make sure the destinations are included, and remove them:
         output_addresses = [vout['scriptPubKey']['addresses'][0]
-                            for vout in tx["vout"]]
+                            for vout in money_outputs]
         change_addresses = [
             d for d in output_addresses if d not in destinations]
         assert_equal(len(change_addresses), 1)

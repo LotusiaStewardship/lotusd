@@ -10,6 +10,7 @@ import io
 from test_framework.blocktools import SUBSIDY
 from test_framework.script import CScript, OP_RETURN
 from test_framework.messages import CTransaction, CTxOut, COIN
+from test_framework.split_marker import MARKER_SCRIPT, MARKER_VALUE
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
 
@@ -87,6 +88,11 @@ class TxnMallTest(BitcoinTestFramework):
         # Use a different signature hash type to sign.  This creates an equivalent but malleated clone.
         # Don't send the clone anywhere yet
         clone_tx.vout.append(CTxOut(0, CScript([OP_RETURN])))
+        # The split marker must close the transaction while the rules are
+        # active; the template output is valid at every height, so the
+        # malleated clone appends it after the OP_RETURN unconditionally
+        # (test_framework.split_marker).
+        clone_tx.vout.append(CTxOut(MARKER_VALUE, MARKER_SCRIPT))
         tx1_clone = self.nodes[0].signrawtransactionwithwallet(
             clone_tx.serialize().hex(), None, "ALL|FORKID|ANYONECANPAY")
         assert_equal(tx1_clone["complete"], True)

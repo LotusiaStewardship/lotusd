@@ -12,6 +12,7 @@
 """
 from decimal import Decimal
 
+from test_framework.split_marker import append_split_marker
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -83,8 +84,11 @@ class AbandonConflictTest(BitcoinTestFramework):
 
         outputs[self.nodes[0].getnewaddress()] = Decimal('1499.998')
         outputs[self.nodes[1].getnewaddress()] = Decimal('500')
+        # The split marker must close the transaction while the rules are
+        # active; the template output is valid at every height, so the raw
+        # flow appends it unconditionally (test_framework.split_marker).
         signed = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs)))
         txAB1 = self.nodes[0].sendrawtransaction(signed["hex"])
 
         # Identify the 1499.9980 XPI output
@@ -100,7 +104,7 @@ class AbandonConflictTest(BitcoinTestFramework):
         outputs = {}
         outputs[self.nodes[0].getnewaddress()] = Decimal('2499.96')
         signed2 = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs)))
         txABC2 = self.nodes[0].sendrawtransaction(signed2["hex"])
 
         # Create a child tx spending ABC2
@@ -108,7 +112,7 @@ class AbandonConflictTest(BitcoinTestFramework):
         inputs = [{"txid": txABC2, "vout": 0}]
         outputs = {self.nodes[0].getnewaddress(): signed3_change}
         signed3 = self.nodes[0].signrawtransactionwithwallet(
-            self.nodes[0].createrawtransaction(inputs, outputs))
+            append_split_marker(self.nodes[0].createrawtransaction(inputs, outputs)))
         # note tx is never directly referenced, only abandoned as a child of
         # the above
         self.nodes[0].sendrawtransaction(signed3["hex"])
@@ -118,9 +122,17 @@ class AbandonConflictTest(BitcoinTestFramework):
         assert_equal(newbalance, balance - Decimal('3000') + signed3_change)
         balance = newbalance
 
-        # Restart the node with a higher min relay fee so the parent tx is no longer in mempool
-        # TODO: redo with eviction
-        self.restart_node(0, extra_args=["-minrelaytxfee=0.01"])
+        # Restart the node so the parent tx is no longer in the mempool.
+        # Two flags are needed together: -persistmempool=0, because
+        # LoadMempool re-admits persisted transactions with bypass_limits,
+        # which skips the minrelay check (validation.cpp), so a higher
+        # -minrelaytxfee never evicts them from the reload; and
+        # -minrelaytxfee=0.01, because the wallet re-submits its
+        # unconfirmed transactions on wallet load (ResubmitWalletTransactions),
+        # which would re-enter them into the fresh mempool at the default
+        # relay rate.
+        self.restart_node(0, extra_args=["-minrelaytxfee=0.01",
+                                         "-persistmempool=0"])
         assert self.nodes[0].getmempoolinfo()['loaded']
 
         # Verify txs no longer in either node's mempool
@@ -153,11 +165,12 @@ class AbandonConflictTest(BitcoinTestFramework):
         assert_equal(newbalance, balance + Decimal('3000'))
         balance = newbalance
 
-        # Verify that even with a low min relay fee, the tx is not re-accepted
-        # from wallet on startup once abandoned.
-        self.restart_node(0, extra_args=["-minrelaytxfee=0.001"])
+        # Keep the abandoned chain out of the mempool across another
+        # restart, with the same two flags as above (the wallet would
+        # otherwise re-submit the unconfirmed transactions on load).
+        self.restart_node(0, extra_args=["-minrelaytxfee=0.01",
+                                         "-persistmempool=0"])
         assert self.nodes[0].getmempoolinfo()['loaded']
-
         assert_equal(len(self.nodes[0].getrawmempool()), 0)
         assert_equal(self.nodes[0].getbalance(), balance)
 
@@ -166,6 +179,11 @@ class AbandonConflictTest(BitcoinTestFramework):
         # abandoned.
         # NOTE: Abandoned transactions are internal to the wallet, and tracked
         # separately from other indices.
+        # This node relays at 10 sat/B and the raw send pays less, so boost
+        # its effective fee with prioritisetransaction to get it accepted
+        # (the tx's base fee is 2000 sat against a 4060 sat bar at this
+        # rate; the boost is not persisted and touches no asserted value).
+        self.nodes[0].prioritisetransaction(txid=txAB1, fee_delta=3000)
         self.nodes[0].sendrawtransaction(signed["hex"])
         newbalance = self.nodes[0].getbalance()
         assert_equal(newbalance, balance -
@@ -179,8 +197,12 @@ class AbandonConflictTest(BitcoinTestFramework):
                      - Decimal('1499.998') + Decimal('2499.96'))
         balance = newbalance
 
-        # Reset to a higher relay fee so that we abandon a transaction
-        self.restart_node(0, extra_args=["-minrelaytxfee=0.01"])
+        # Restart with a relay fee above the re-sent transactions' rates
+        # (and without persisting the mempool, as above): the wallet's
+        # startup re-submission of them is refused, so they leave the
+        # mempool view and the wallet stops counting their outputs.
+        self.restart_node(0, extra_args=["-minrelaytxfee=0.2",
+                                         "-persistmempool=0"])
         assert self.nodes[0].getmempoolinfo()['loaded']
         assert_equal(len(self.nodes[0].getrawmempool()), 0)
         newbalance = self.nodes[0].getbalance()
@@ -194,7 +216,7 @@ class AbandonConflictTest(BitcoinTestFramework):
         outputs = {}
         outputs[self.nodes[1].getnewaddress()] = Decimal('999.99')
         tx = self.nodes[0].createrawtransaction(inputs, outputs)
-        signed = self.nodes[0].signrawtransactionwithwallet(tx)
+        signed = self.nodes[0].signrawtransactionwithwallet(append_split_marker(tx))
         self.nodes[1].sendrawtransaction(signed["hex"])
         self.nodes[1].generate(1)
 

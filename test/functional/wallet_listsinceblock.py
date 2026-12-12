@@ -9,6 +9,7 @@ from decimal import Decimal
 from test_framework import cashaddr
 from test_framework.key import ECKey
 from test_framework.script import hash160
+from test_framework.split_marker import append_split_marker
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_array_result,
@@ -219,8 +220,8 @@ class ListSinceBlockTest(BitcoinTestFramework):
             'vout': utxo['vout'],
         }]
         txid1 = self.nodes[1].sendrawtransaction(
-            self.nodes[1].signrawtransactionwithwallet(
-                self.nodes[1].createrawtransaction(utxo_dicts, recipient_dict))['hex'])
+            self.nodes[1].signrawtransactionwithwallet(append_split_marker(
+                self.nodes[1].createrawtransaction(utxo_dicts, recipient_dict)))['hex'])
 
         # send from nodes[2] using utxo to nodes[3]
         recipient_dict2 = {
@@ -228,8 +229,8 @@ class ListSinceBlockTest(BitcoinTestFramework):
             self.nodes[2].getnewaddress(): change,
         }
         self.nodes[2].sendrawtransaction(
-            self.nodes[2].signrawtransactionwithwallet(
-                self.nodes[2].createrawtransaction(utxo_dicts, recipient_dict2))['hex'])
+            self.nodes[2].signrawtransactionwithwallet(append_split_marker(
+                self.nodes[2].createrawtransaction(utxo_dicts, recipient_dict2)))['hex'])
 
         # generate on both sides
         lastblockhash = self.nodes[1].generate(3)[2]
@@ -298,7 +299,8 @@ class ListSinceBlockTest(BitcoinTestFramework):
             'vout': utxo['vout'],
         }]
         signedtxres = self.nodes[2].signrawtransactionwithwallet(
-            self.nodes[2].createrawtransaction(utxo_dicts, recipient_dict))
+            append_split_marker(
+                self.nodes[2].createrawtransaction(utxo_dicts, recipient_dict)))
         assert signedtxres['complete']
 
         signedtx = signedtxres['hex']
