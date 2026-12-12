@@ -24,10 +24,10 @@
  * signature hash fails until it is available.
  *
  * Rules 2 (anchor) and 3 (the SIGHASH_NONE / SIGHASH_SINGLE refusal) ride the
- * split-marker activation (IsSplitMarkerEnabled), not the ADR 003
- * replay-protection gate: on testnet the 2nd Kings gate has already passed,
- * so gating these rules on it would fork the chain ahead of the announced
- * activation. On mainnet the two instants coincide.
+ * 2nd Kings activation (IsSecondKingsEnabled), not the ADR 003
+ * replay-protection gate: the replay-protection flag follows its own
+ * -replayprotectionactivationtime override, while these rules follow the 2nd
+ * Kings instant. On the default parameters the two instants coincide.
  *
  * This module is read-mostly state consumed from script threads without
  * cs_main, so it is stored in atomics and written only by validation while

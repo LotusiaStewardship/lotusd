@@ -142,7 +142,7 @@ BOOST_AUTO_TEST_CASE(marker_at_another_index_is_shape_gated) {
     BOOST_CHECK(CheckRegularTransaction(tx, state));
 
     Consensus::Params params;
-    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    params.secondKingsActivationTime = SPLIT_MARKER_GATE;
 
     TxValidationState state_pre;
     BOOST_CHECK(ContextualCheckTransaction(params, tx, state_pre, 100, 0,
@@ -170,7 +170,7 @@ BOOST_AUTO_TEST_CASE(two_markers_are_shape_gated) {
         BOOST_CHECK(CheckRegularTransaction(shape_tx, state));
 
         Consensus::Params params;
-        params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+        params.secondKingsActivationTime = SPLIT_MARKER_GATE;
 
         TxValidationState state_pre;
         BOOST_CHECK(ContextualCheckTransaction(params, shape_tx, state_pre,
@@ -248,7 +248,7 @@ BOOST_AUTO_TEST_CASE(marker_script_with_another_value_is_rejected) {
     BOOST_CHECK(CheckRegularTransaction(tx3, state));
 
     Consensus::Params params;
-    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    params.secondKingsActivationTime = SPLIT_MARKER_GATE;
     TxValidationState state_pre;
     BOOST_CHECK(ContextualCheckTransaction(params, tx3, state_pre, 100, 0,
                                            SPLIT_MARKER_GATE - 1));
@@ -278,7 +278,7 @@ BOOST_AUTO_TEST_CASE(marker_is_exempt_from_the_dust_test) {
 
 BOOST_AUTO_TEST_CASE(marker_presence_is_gated) {
     Consensus::Params params;
-    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    params.secondKingsActivationTime = SPLIT_MARKER_GATE;
 
     CMutableTransaction no_marker = BuildTx({NormalOutput()});
     CTransaction tx{no_marker};
@@ -307,7 +307,7 @@ BOOST_AUTO_TEST_CASE(marker_presence_is_gated) {
 
 BOOST_AUTO_TEST_CASE(coinbase_is_exempt_from_marker_presence) {
     Consensus::Params params;
-    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    params.secondKingsActivationTime = SPLIT_MARKER_GATE;
 
     // A coinbase without the marker is accepted after the gate.
     CMutableTransaction cb = BuildCoinbaseTx({NormalOutput()});
@@ -324,7 +324,7 @@ BOOST_AUTO_TEST_CASE(coinbase_never_carries_the_marker_script) {
     // from the gate the marker script anywhere in a coinbase — compliant
     // trailing form, wrong position, any value — is rejected outright.
     Consensus::Params params;
-    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    params.secondKingsActivationTime = SPLIT_MARKER_GATE;
 
     const std::vector<std::vector<CTxOut>> shapes{
         {NormalOutput(), MarkerOutput()},                 // trailing form
@@ -360,7 +360,7 @@ BOOST_AUTO_TEST_CASE(marker_only_tx_is_accepted) {
     BOOST_CHECK_EQUAL(tx.GetValueOut(), Amount::zero());
 
     Consensus::Params params;
-    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    params.secondKingsActivationTime = SPLIT_MARKER_GATE;
 
     TxValidationState state_pre;
     BOOST_CHECK(ContextualCheckTransaction(params, tx, state_pre, 100, 0,
@@ -456,26 +456,26 @@ BOOST_AUTO_TEST_CASE(undo_mirror_skip) {
     BOOST_CHECK(!view.HaveCoin(marker_outpoint));
 }
 
-BOOST_AUTO_TEST_CASE(is_split_marker_enabled_override) {
-    // The -splitmarkeractivationtime argument overrides the chain params
+BOOST_AUTO_TEST_CASE(is_second_kings_enabled_override) {
+    // The -secondkingsactivationtime argument overrides the chain params
     // around a fixed MTP.
     Consensus::Params params;
-    params.splitMarkerActivationTime = SPLIT_MARKER_GATE;
+    params.secondKingsActivationTime = SPLIT_MARKER_GATE;
 
-    gArgs.ForceSetArg("-splitmarkeractivationtime",
+    gArgs.ForceSetArg("-secondkingsactivationtime",
                       std::to_string(SPLIT_MARKER_GATE + 4000));
-    BOOST_CHECK(!IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE + 3999));
-    BOOST_CHECK(IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE + 4000));
+    BOOST_CHECK(!IsSecondKingsEnabled(params, SPLIT_MARKER_GATE + 3999));
+    BOOST_CHECK(IsSecondKingsEnabled(params, SPLIT_MARKER_GATE + 4000));
     // The override alone decides: an MTP the params gate would call
     // enabled stays disabled under a later override.
-    BOOST_CHECK(!IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE + 3000));
+    BOOST_CHECK(!IsSecondKingsEnabled(params, SPLIT_MARKER_GATE + 3000));
 
     // Restore the file's gate so every other case keeps its params-driven
     // behavior regardless of suite order.
-    gArgs.ForceSetArg("-splitmarkeractivationtime",
+    gArgs.ForceSetArg("-secondkingsactivationtime",
                       std::to_string(SPLIT_MARKER_GATE));
-    BOOST_CHECK(IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE));
-    BOOST_CHECK(!IsSplitMarkerEnabled(params, SPLIT_MARKER_GATE - 1));
+    BOOST_CHECK(IsSecondKingsEnabled(params, SPLIT_MARKER_GATE));
+    BOOST_CHECK(!IsSecondKingsEnabled(params, SPLIT_MARKER_GATE - 1));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

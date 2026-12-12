@@ -128,9 +128,6 @@ public:
         consensus.secondKingsActivationTime = 1797886200;
         // 2027-06-21T14:10:00.000Z protocol upgrade
         consensus.firstChroniclesActivationTime = 1813587000;
-        // The split marker rules (ADR 004, rule 1) take the 2nd Kings instant:
-        // 2026-12-21T20:50:00.000Z protocol upgrade
-        consensus.splitMarkerActivationTime = 1797886200;
         // The chain anchor (ADR 004, rule 2) is this chain's block at
         // 1,428,771, the split block. The hash is read from the block index at
         // startup, never compiled in.
@@ -307,10 +304,6 @@ public:
         consensus.firstChroniclesActivationTime =
             mainnetConsensus.firstChroniclesActivationTime -
             testnetActivationOffset;
-        // The 2nd Kings gate is before this ships, so the split marker rules
-        // (ADR 004, rule 1) take a later activation on testnet:
-        // 2026-12-09T20:50:00.000Z
-        consensus.splitMarkerActivationTime = 1796849400;
         // Height 1,428,771 does not exist on testnet, so the chain anchor
         // (ADR 004, rule 2) is testnet's genesis block. The hash is read from
         // the block index, never compiled in.
@@ -450,12 +443,6 @@ public:
         // 2027-06-21T14:10:00.000Z protocol upgrade
         consensus.firstChroniclesActivationTime =
             mainnetConsensus.firstChroniclesActivationTime;
-        // The split marker rules (ADR 004, rule 1) follow the replay
-        // protection precedent: same instant as mainnet, overridable on
-        // regtest with -splitmarkeractivationtime=<timestamp>. The
-        // chain-anchor rules (ADR 004, rules 2 and 3) ride the same gate.
-        consensus.splitMarkerActivationTime =
-            mainnetConsensus.splitMarkerActivationTime;
         // Height 1,428,771 does not exist on regtest, so the chain anchor
         // (ADR 004, rule 2) is regtest's genesis block. The hash is read from
         // the block index, never compiled in.

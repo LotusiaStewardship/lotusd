@@ -21,6 +21,7 @@ from test_framework.script import (
     OP_EQUAL,
     OP_RETURN,
 )
+from test_framework.split_marker import MARKER_SCRIPT, MARKER_VALUE
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.txtools import pad_tx
 from test_framework.util import assert_equal
@@ -170,9 +171,6 @@ class MinerFundActivationTest(BitcoinTestFramework):
             f'-firstkingsactivationtime={FIRST_KINGS_ACTIVATION_TIME}',
             f'-secondkingsactivationtime={SECOND_KINGS_ACTIVATION_TIME}',
             f'-replayprotectionactivationtime={REPLAYPROTECTION_ACTIVATION_TIME}',
-            # The split marker rules (ADR 004, rule 1) are another test's
-            # scope.
-            '-splitmarkeractivationtime=9999999999',
         ]]
 
     def run_test(self):
@@ -625,11 +623,14 @@ class MinerFundActivationTest(BitcoinTestFramework):
         #
 
         # Check replay protection is not enabled yet (activates at First
-        # Chronicles)
+        # Chronicles). The 2nd Kings gate has activated, so this non-coinbase
+        # spend must carry the split marker (ADR 004, rule 1) before it is
+        # signed.
         tx = CTransaction()
         tx.vin = [CTxIn(COutPoint(int(cointxid, 16), 1))]
         tx.vout = [CTxOut(int(SUBSIDY * COIN) // 2 - 1000,
                           CScript.fromhex(key_script))]
+        tx.vout.append(CTxOut(MARKER_VALUE, MARKER_SCRIPT))
         raw_tx = node.signrawtransactionwithkey(tx.serialize().hex(), [key.key])
         node.sendrawtransaction(raw_tx['hex'])
 

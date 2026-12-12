@@ -83,13 +83,13 @@ class SplitMarkerTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.extra_args = [[
             "-whitelist=noban@127.0.0.1",
-            "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
+            "-secondkingsactivationtime={}".format(ACTIVATION_TIME),
             "-replayprotectionactivationtime={}".format(
                 REPLAY_PROTECTION_OFF_TIME),
             "-acceptnonstdtxn",
         ], [
             "-whitelist=noban@127.0.0.1",
-            "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
+            "-secondkingsactivationtime={}".format(ACTIVATION_TIME),
             "-replayprotectionactivationtime={}".format(
                 REPLAY_PROTECTION_OFF_TIME),
             "-acceptnonstdtxn",

@@ -9,12 +9,12 @@ anchor block hash, and SIGHASH_NONE / SIGHASH_SINGLE are refused at the
 sighash dispatch. The anchor is read from the chain, not compiled in: on
 regtest it is the genesis block, seeded from the block index at startup.
 
-The rules ride the split-marker activation, not the ADR 003 replay-protection
-gate: testnet's 2nd Kings gate has already passed, so gating on it would fork
-the chain ahead of the announced activation. On mainnet the two instants
+The rules ride the 2nd Kings activation, not the ADR 003 replay-protection
+gate: the replay-protection flag follows its own override, while these rules
+follow the 2nd Kings instant. On the default parameters the two instants
 coincide (MTP 1797886200), and on regtest both are set here to the same
-instant to exercise that mainnet shape; the split_marker.py test covers the
-other combination (anchor rule without replay protection).
+instant to exercise that shape; the split_marker.py test covers the other
+combination (anchor rule without replay protection).
 """
 
 from decimal import Decimal
@@ -37,7 +37,7 @@ MARKER_SCRIPT = CScript(bytes.fromhex(MARKER_SCRIPT_HEX))
 MARKER_VALUE = -2
 
 # The gate for this test, crossed explicitly with setmocktime below. Both the
-# split-marker activation and the replay-protection activation take it, so
+# 2nd Kings activation and the replay-protection activation take it, so
 # the mainnet shape (fork id and anchor together) is exercised.
 ACTIVATION_TIME = 2000000000
 
@@ -51,7 +51,7 @@ class ChainAnchorTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         self.extra_args = [[
             "-whitelist=noban@127.0.0.1",
-            "-splitmarkeractivationtime={}".format(ACTIVATION_TIME),
+            "-secondkingsactivationtime={}".format(ACTIVATION_TIME),
             "-replayprotectionactivationtime={}".format(ACTIVATION_TIME),
         ]]
 
