@@ -131,6 +131,10 @@ public:
         // The split marker rules (ADR 004, rule 1) take the 2nd Kings instant:
         // 2026-12-21T20:50:00.000Z protocol upgrade
         consensus.splitMarkerActivationTime = 1797886200;
+        // The chain anchor (ADR 004, rule 2) is this chain's block at
+        // 1,428,771, the split block. The hash is read from the block index at
+        // startup, never compiled in.
+        consensus.chainAnchorHeight = 1428771;
 
         /**
          * The message start string is designed to be unlikely to occur in
@@ -307,6 +311,10 @@ public:
         // (ADR 004, rule 1) take a later activation on testnet:
         // 2026-12-09T20:50:00.000Z
         consensus.splitMarkerActivationTime = 1796849400;
+        // Height 1,428,771 does not exist on testnet, so the chain anchor
+        // (ADR 004, rule 2) is testnet's genesis block. The hash is read from
+        // the block index, never compiled in.
+        consensus.chainAnchorHeight = 0;
 
         // "ltdk" with MSB set
         diskMagic[0] = 0xec;
@@ -444,9 +452,14 @@ public:
             mainnetConsensus.firstChroniclesActivationTime;
         // The split marker rules (ADR 004, rule 1) follow the replay
         // protection precedent: same instant as mainnet, overridable on
-        // regtest with -splitmarkeractivationtime=<timestamp>.
+        // regtest with -splitmarkeractivationtime=<timestamp>. The
+        // chain-anchor rules (ADR 004, rules 2 and 3) ride the same gate.
         consensus.splitMarkerActivationTime =
             mainnetConsensus.splitMarkerActivationTime;
+        // Height 1,428,771 does not exist on regtest, so the chain anchor
+        // (ADR 004, rule 2) is regtest's genesis block. The hash is read from
+        // the block index, never compiled in.
+        consensus.chainAnchorHeight = 0;
 
         // "lrdk" with MSB set
         diskMagic[0] = 0xec;

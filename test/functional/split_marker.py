@@ -137,6 +137,15 @@ class SplitMarkerTest(BitcoinTestFramework):
 
         self.log.info("After the gate, the marker transaction is accepted, "
                       "mined, and never becomes a coin")
+        # The chain-anchor rule (ADR 004, rule 2) activates at this gate too,
+        # so re-sign: post-gate signatures commit the chain anchor and the
+        # pre-gate signature no longer verifies. txid is
+        # signature-independent, so this is the same transaction.
+        marker_hex = self.build_and_sign(funding, [
+            CTxOut(recipient_amount, bytes.fromhex(
+                node.getaddressinfo(addr)["scriptPubKey"])),
+            CTxOut(MARKER_VALUE, MARKER_SCRIPT),
+        ])
         marker_txid = node.sendrawtransaction(marker_hex)
         assert_equal(
             node.testmempoolaccept([marker_hex])[0]["txid"], marker_txid)
