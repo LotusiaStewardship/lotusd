@@ -6,7 +6,6 @@
 #include <primitives/transaction.h>
 
 #include <consensus/merkle.h>
-#include <consensus/split_marker.h>
 #include <hash.h>
 #include <tinyformat.h>
 #include <util/strencodings.h>

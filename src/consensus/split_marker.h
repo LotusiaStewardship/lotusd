@@ -5,10 +5,7 @@
 #ifndef BITCOIN_CONSENSUS_SPLIT_MARKER_H
 #define BITCOIN_CONSENSUS_SPLIT_MARKER_H
 
-#include <amount.h>
 #include <primitives/transaction.h>
-#include <script/script.h>
-#include <util/strencodings.h>
 
 /**
  * The split marker (ADR 004, rule 1).
@@ -21,31 +18,10 @@
  *
  * The marker is excluded from value sums and is never a coin. The value is
  * -2 and not -1 because CTxOut::SetNull() uses -1.
+ *
+ * The shape definitions (the marker script, the value and the output
+ * predicate) live with CTxOut in primitives/transaction.h; this header is
+ * the consensus-side entry point for them.
  */
-
-/** The marker output value: -2 satoshis. */
-static constexpr Amount SPLIT_MARKER_VALUE = -2 * SATOSHI;
-
-/**
- * The marker scriptPubKey: OP_DUP OP_HASH160 <payload> OP_EQUALVERIFY
- * OP_CHECKSIG. The payload is HASH160 of the chain's split block marker
- * string (ADR 004).
- */
-inline const CScript &SplitMarkerScript() {
-    static const CScript marker =
-        CScript() << OP_DUP << OP_HASH160
-                  << ParseHex("3cef0aa1e78a891f8aa34e08831605e085fbc674")
-                  << OP_EQUALVERIFY << OP_CHECKSIG;
-    return marker;
-}
-
-inline bool IsSplitMarkerScript(const CScript &scriptPubKey) {
-    return scriptPubKey == SplitMarkerScript();
-}
-
-inline bool IsSplitMarkerOutput(const CTxOut &txout) {
-    return IsSplitMarkerScript(txout.scriptPubKey) &&
-           txout.nValue == SPLIT_MARKER_VALUE;
-}
 
 #endif // BITCOIN_CONSENSUS_SPLIT_MARKER_H
