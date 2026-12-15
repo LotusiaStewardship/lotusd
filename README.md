@@ -53,11 +53,21 @@ sha256sum -c SHA256SUMS
 ```
 
 **From source:** a C++17 compiler, CMake ≥ 3.16, Python ≥ 3.6, plus Boost, libevent and OpenSSL.
+**Toolchain:** this tree builds with gcc-14/g++-14; GCC 15/16 fail (see the known failures below).
+The root Makefile wraps the cmake workflow:
 
 ```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build -j"$(nproc)"
+make configure
+make build
 cmake --install build --prefix "$HOME/.local"   # optional
+```
+
+`make configure` is the same configure as the long form, with the compilers pinned:
+
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
+cmake --build build -j"$(nproc)"
 ```
 
 A system-library build is the fast path, but the **supported** build is the pinned dependency tree.
@@ -147,14 +157,17 @@ ZMQ topics.
 ## Testing
 
 Unit tests (not part of the default build) and the functional suite that drives real nodes over RPC
-and P2P:
+and P2P. The functional suite needs a configured and built tree first: `make configure` and
+`make build` generate the test config and symlink the runner into the build tree. Then:
 
 ```bash
-cmake --build build --target check
-./build/test/functional/test_runner.py
-./build/test/functional/test_runner.py --extended
+make test
 ```
 
+`make test` runs the suite exactly as CI does: `test_runner.py` with the same exclusion list
+(`wallet_abandonconflict`, `logos_feature_minerfund_activation`, `logos_feature_taproot_phaseout`).
+Once the build has run, the configured runner is available directly at
+`build/test/functional/test_runner.py`; `--extended` selects the slow tests, and
 `check-upgrade-activated` runs the same suite with activation timestamps forced into the past, so
 post-upgrade code paths are exercised. CI runs lint on every pull request and the functional suite
 for every tagged release. See [doc/unit-tests.md](doc/unit-tests.md) and
