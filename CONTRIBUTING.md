@@ -12,7 +12,6 @@ To get in contact with Lotus developers, we monitor a Telegram channel. The inte
 [Join the Lotus Telegram Channel](https://t.me/givelotus)
 
 You can also directly contact the maintainers:
-- Alex: [@Alex3676](https://t.me/Alex3676)
 - Matthew: [@maff1989](https://t.me/maff1989)
 
 Acceptable use of this channel includes the following:
