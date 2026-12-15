@@ -55,6 +55,8 @@ src/qt/lotus-qt.includes
 # Compilation and Qt preprocessor part
 *.qm
 Makefile
+# The root Makefile is the tracked task entry point (configure/build/test).
+!/Makefile
 lotus-qt
 Lotus-QT.app
 background.tiff*

@@ -1,0 +1,8 @@
+# Runtime pins for the tree's tooling. The C++ toolchain itself is a
+# system-package requirement (gcc-14/g++-14), documented in AGENTS.md and the
+# README build section; it is not a mise tool.
+[tools]
+# The functional and lint suites run on the interpreter CMake requires (>= 3.6).
+python = "3.13"
+# Needed by the repo-blueprint audit tooling that regenerates REPO.md (>= 22.6).
+node = "24"
