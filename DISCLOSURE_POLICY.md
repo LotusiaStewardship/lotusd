@@ -20,7 +20,6 @@ When reporting a bug or vulnerability, please provide the following to the Lotus
 ## Contact Information
 
 You can reach the Lotus maintainers via Telegram:
-- Alex: [@Alex3676](https://t.me/Alex3676)
 - Matthew: [@maff1989](https://t.me/maff1989)
 
 ## Bounty Payments
